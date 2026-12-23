@@ -351,11 +351,6 @@ impl Interactive for MntContoursM {
                 s.echo(format!("MNTCONTOURS: {} contour polylines across {} levels.", r["polylines"], r["levels"]));
                 Ok(Step::Done)
             }
-            Input::Number(v) => {
-                let r = run_mnt_contours(s, &json!({ "interval": v }))?;
-                s.echo(format!("MNTCONTOURS: {} contour polylines across {} levels.", r["polylines"], r["levels"]));
-                Ok(Step::Done)
-            }
             Input::Text(t) => {
                 let v = crate::units::parse_distance(&t).ok_or_else(|| bad("mntcontours", "enter a positive number"))?;
                 let r = run_mnt_contours(s, &json!({ "interval": v }))?;
@@ -434,10 +429,6 @@ impl Interactive for MntVolumeM {
                 run_mnt_volume(s, &json!({ "datum": 0.0 }))?;
                 Ok(Step::Done)
             }
-            Input::Number(v) => {
-                run_mnt_volume(s, &json!({ "datum": v }))?;
-                Ok(Step::Done)
-            }
             Input::Text(t) => {
                 let v = crate::units::parse_distance(&t).ok_or_else(|| bad("mntvolume", "enter a valid elevation"))?;
                 run_mnt_volume(s, &json!({ "datum": v }))?;
@@ -492,11 +483,11 @@ impl Interactive for MntProfileM {
                 self.picking_step = true;
                 Ok(Step::Continue)
             }
-            Input::Enter | Input::Number(_) | Input::Text(_) if self.picking_step => {
+            Input::Enter | Input::Text(_) if self.picking_step => {
                 let step = match i {
                     Input::Enter => 1.0,
-                    Input::Number(v) => v,
-                    Input::Text(t) => crate::units::parse_distance(&t).unwrap_or(1.0),
+                    Input::Text(t) => crate::units::parse_distance(&t)
+                        .ok_or_else(|| bad("mntprofile", "enter a positive sampling step"))?,
                     _ => 1.0,
                 };
                 let params = if self.pts.len() >= 2 {

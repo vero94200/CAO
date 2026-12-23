@@ -5,8 +5,9 @@ use cadcraft_geom::Vec3;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
-use super::{CommandSpec, always, bad, has_doc};
-use crate::{Result, Session};
+use super::machines::{SelOutcome, SelectPhase, SelectRun};
+use super::{CommandSpec, bad, has_doc};
+use crate::{Accept, Input, Interactive, Prompt, Result, Session, Step};
 
 const MAX_CLOUD_POINTS: usize = 250_000;
 
@@ -14,23 +15,236 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("pcimport", "Import point cloud (XYZ/CSV/PTS)", run_pc_import)
             .enabled(has_doc)
+            .interactive(|_| Ok(Box::new(PcImportM)))
             .menu(&["Terrassement", "Point Cloud", "Import (XYZ/CSV/PTS)"])
-            .params("{data: string, layer?: string, stride?: number, voxelSize?: number, zMin?: number, zMax?: number}"),
+            .params("{path?: string, data?: string, layer?: string, stride?: integer >= 1, voxelSize?: number > 0, zMin?: number, zMax?: number}"),
         CommandSpec::new("pcexport", "Export point cloud (CSV/XYZ)", run_pc_export)
             .enabled(has_doc)
             .noundo()
+            .interactive(|_| Ok(Box::new(PcExportM::default())))
             .menu(&["Terrassement", "Point Cloud", "Export (CSV/XYZ)"])
-            .params("{handles?, delimiter?: string, precision?: number, header?: bool}"),
+            .params("{handles?, format?: \"csv\" | \"xyz\", path?: string, delimiter?: string, precision?: integer 0..10, header?: bool}"),
         CommandSpec::new("pcfilter", "Filter or decimate point cloud", run_pc_filter)
             .enabled(has_doc)
+            .interactive(|_| Ok(Box::new(PcFilterM::default())))
             .menu(&["Terrassement", "Point Cloud", "Filter / Decimate"])
-            .params("{handles?, voxelSize?: number, zMin?: number, zMax?: number, deduplicateTol?: number, zSigma?: number}"),
+            .params("{handles?, voxelSize?: number > 0, zMin?: number, zMax?: number, deduplicateTol?: number > 0, zSigma?: number > 0}"),
         CommandSpec::new("pcstats", "Point cloud statistics", run_pc_stats)
-            .enabled(always)
+            .enabled(has_doc)
             .noundo()
+            .interactive(|_| Ok(Box::new(SelectRun::new("pcstats", "PCSTATS"))))
             .menu(&["Terrassement", "Point Cloud", "Statistics"])
             .params("{handles?} -> {count, min, max, span, meanZ, stdDevZ, area2d, density}"),
     ]
+}
+
+struct PcImportM;
+
+impl Interactive for PcImportM {
+    fn name(&self) -> &'static str {
+        "PCIMPORT"
+    }
+
+    fn prompt(&self, _s: &Session) -> Prompt {
+        Prompt::new("Specify XYZ/CSV/PTS point cloud file path", Accept::TEXT)
+    }
+
+    fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
+        match i {
+            Input::Cancel => Ok(Step::Cancel),
+            Input::Enter => Ok(Step::Done),
+            Input::Text(path) => {
+                let path = path.trim().trim_matches('"');
+                if path.is_empty() {
+                    return Ok(Step::Done);
+                }
+                let r = run_pc_import(s, &json!({ "path": path }))?;
+                s.echo(format!("PCIMPORT: {} of {} points imported.", r["imported"], r["parsed"]));
+                Ok(Step::Done)
+            }
+            _ => Ok(Step::Continue),
+        }
+    }
+}
+
+#[derive(Default)]
+struct PcExportM {
+    sel: SelectPhase,
+    ready: bool,
+    format: Option<String>,
+}
+
+impl Interactive for PcExportM {
+    fn name(&self) -> &'static str {
+        "PCEXPORT"
+    }
+
+    fn begin(&mut self, s: &mut Session) -> Result<Step> {
+        self.sel = SelectPhase::begin(s);
+        self.ready = self.sel.done;
+        Ok(Step::Continue)
+    }
+
+    fn prompt(&self, s: &Session) -> Prompt {
+        if !self.ready {
+            self.sel.prompt()
+        } else if self.format.is_none() {
+            Prompt::new("Export format", Accept::TEXT).kw(&["CSV", "XYZ"]).default("CSV")
+        } else {
+            Prompt::new("Output file path", Accept::TEXT)
+                .default(default_export_path(s, self.format.as_deref().unwrap_or("csv")))
+        }
+    }
+
+    fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
+        if let Input::Cancel = i {
+            return Ok(Step::Cancel);
+        }
+        if !self.ready {
+            return match self.sel.feed(s, &i)? {
+                SelOutcome::More => Ok(Step::Continue),
+                SelOutcome::Empty => Ok(Step::Done),
+                SelOutcome::Done(_) => {
+                    self.ready = true;
+                    Ok(Step::Continue)
+                }
+            };
+        }
+        if self.format.is_none() {
+            let format = match i {
+                Input::Enter => "csv".to_string(),
+                Input::Keyword(k) | Input::Text(k) => k.trim().to_ascii_lowercase(),
+                _ => return Ok(Step::Continue),
+            };
+            if format != "csv" && format != "xyz" {
+                return Err(bad("pcexport", "enter CSV or XYZ"));
+            }
+            self.format = Some(format);
+            return Ok(Step::Continue);
+        }
+        let format = self.format.as_deref().unwrap_or("csv");
+        let path = match i {
+            Input::Enter => default_export_path(s, format),
+            Input::Text(path) | Input::Keyword(path) if !path.trim().is_empty() => {
+                path.trim().trim_matches('"').to_string()
+            }
+            _ => return Ok(Step::Continue),
+        };
+        let r = run_pc_export(s, &json!({ "format": format, "path": path }))?;
+        s.echo(format!("PCEXPORT: {} points written to {}.", r["count"], r["path"]));
+        Ok(Step::Done)
+    }
+}
+
+#[derive(Default)]
+struct PcFilterM {
+    sel: SelectPhase,
+    ready: bool,
+    option: Option<&'static str>,
+    params: serde_json::Map<String, Value>,
+}
+
+impl Interactive for PcFilterM {
+    fn name(&self) -> &'static str {
+        "PCFILTER"
+    }
+
+    fn begin(&mut self, s: &mut Session) -> Result<Step> {
+        self.sel = SelectPhase::begin(s);
+        self.ready = self.sel.done;
+        Ok(Step::Continue)
+    }
+
+    fn prompt(&self, _s: &Session) -> Prompt {
+        if !self.ready {
+            return self.sel.prompt();
+        }
+        match self.option {
+            Some("voxelSize") => Prompt::new("Voxel size (Enter to clear)", Accept::NUMBER),
+            Some("zMin") => Prompt::new("Minimum Z (Enter to clear)", Accept::NUMBER),
+            Some("zMax") => Prompt::new("Maximum Z (Enter to clear)", Accept::NUMBER),
+            Some("deduplicateTol") => Prompt::new("Deduplication tolerance (Enter to clear)", Accept::NUMBER),
+            Some("zSigma") => Prompt::new("Z sigma limit (Enter to clear)", Accept::NUMBER),
+            _ => Prompt::new("Filter option", Accept::TEXT)
+                .kw(&["Voxel size", "Z minimum", "Z maximum", "Deduplicate", "Z sigma", "Apply"])
+                .default("Apply"),
+        }
+    }
+
+    fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
+        if let Input::Cancel = i {
+            return Ok(Step::Cancel);
+        }
+        if !self.ready {
+            return match self.sel.feed(s, &i)? {
+                SelOutcome::More => Ok(Step::Continue),
+                SelOutcome::Empty => Ok(Step::Done),
+                SelOutcome::Done(_) => {
+                    self.ready = true;
+                    Ok(Step::Continue)
+                }
+            };
+        }
+        if let Some(key) = self.option {
+            return match i {
+                Input::Enter => {
+                    self.params.remove(key);
+                    self.option = None;
+                    Ok(Step::Continue)
+                }
+                Input::Text(t) => {
+                    let value = crate::units::parse_distance(&t)
+                        .filter(|v| v.is_finite())
+                        .ok_or_else(|| bad("pcfilter", "enter a valid number"))?;
+                    if !matches!(key, "zMin" | "zMax") && value <= 0.0 {
+                        return Err(bad("pcfilter", "enter a positive number"));
+                    }
+                    self.params.insert(key.to_string(), json!(value));
+                    self.option = None;
+                    Ok(Step::Continue)
+                }
+                _ => Ok(Step::Continue),
+            };
+        }
+        let option = match i {
+            Input::Enter => Some("apply"),
+            Input::Keyword(k) | Input::Text(k) => filter_option(&k),
+            _ => None,
+        };
+        match option {
+            Some("apply") => {
+                let r = run_pc_filter(s, &Value::Object(self.params.clone()))?;
+                s.set_selection(Vec::new());
+                s.echo(format!("PCFILTER: {} points before, {} after, {} removed.", r["before"], r["after"], r["removed"]));
+                Ok(Step::Done)
+            }
+            Some(key) => {
+                self.option = Some(key);
+                Ok(Step::Continue)
+            }
+            None => {
+                s.echo("Choose Voxel size, Z minimum, Z maximum, Deduplicate, Z sigma or Apply.");
+                Ok(Step::Continue)
+            }
+        }
+    }
+}
+
+fn filter_option(text: &str) -> Option<&'static str> {
+    match text.trim().to_ascii_lowercase().as_str() {
+        "voxel size" | "voxel" | "voxelsize" => Some("voxelSize"),
+        "z minimum" | "zmin" => Some("zMin"),
+        "z maximum" | "zmax" => Some("zMax"),
+        "deduplicate" | "deduplicatetol" => Some("deduplicateTol"),
+        "z sigma" | "zsigma" => Some("zSigma"),
+        "apply" => Some("apply"),
+        _ => None,
+    }
+}
+
+fn default_export_path(s: &Session, format: &str) -> String {
+    let base = s.state().ok().and_then(|st| st.path.clone()).unwrap_or_else(|| format!("point-cloud.{format}"));
+    std::path::Path::new(&base).with_extension(format).to_string_lossy().into_owned()
 }
 
 fn target_points(s: &Session, p: &Value) -> Result<Vec<(Handle, Vec3)>> {
@@ -153,6 +367,17 @@ fn parse_num(s: &str) -> Option<f64> {
     cleaned.parse::<f64>().ok().filter(|v| v.is_finite())
 }
 
+fn number_param(cmd: &str, p: &Value, key: &str) -> Result<Option<f64>> {
+    match p.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v
+            .as_f64()
+            .filter(|v| v.is_finite())
+            .map(Some)
+            .ok_or_else(|| bad(cmd, format!("`{key}` must be a finite number"))),
+    }
+}
+
 fn voxel_decimate<T: Copy>(items: &[(T, Vec3)], voxel: f64) -> Vec<(T, Vec3)> {
     let mut cells: HashMap<(i64, i64, i64), Vec<(T, Vec3)>> = HashMap::new();
     for &(tag, p) in items {
@@ -179,27 +404,39 @@ fn voxel_decimate<T: Copy>(items: &[(T, Vec3)], voxel: f64) -> Vec<(T, Vec3)> {
 
 fn run_pc_import(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "pcimport";
-    let data = p
-        .get("data")
-        .and_then(Value::as_str)
-        .ok_or_else(|| bad(cmd, "`data` must contain point cloud text (XYZ/CSV/PTS)"))?;
+    let owned_data: String;
+    let data = if let Some(data) = p.get("data").and_then(Value::as_str) {
+        data
+    } else if let Some(path) = p.get("path").and_then(Value::as_str).map(str::trim).filter(|path| !path.is_empty()) {
+        crate::file_access::check_read(path).map_err(|e| bad(cmd, e))?;
+        owned_data = std::fs::read_to_string(path).map_err(|e| bad(cmd, format!("cannot read `{path}`: {e}")))?;
+        owned_data.as_str()
+    } else {
+        return Err(bad(cmd, "provide `path` to an XYZ/CSV/PTS file or `data` with its contents"));
+    };
     let mut pts = parse_cloud_points(data).map_err(|e| bad(cmd, e))?;
     let parsed = pts.len();
 
-    if let Some(stride) = p.get("stride").and_then(Value::as_u64) {
-        let stride = usize::try_from(stride).unwrap_or(0);
-        if stride == 0 {
-            return Err(bad(cmd, "`stride` must be >= 1"));
-        }
+    if let Some(value) = p.get("stride") {
+        let stride = value
+            .as_u64()
+            .filter(|stride| *stride >= 1)
+            .and_then(|stride| usize::try_from(stride).ok())
+            .ok_or_else(|| bad(cmd, "`stride` must be an integer >= 1"))?;
         pts = pts.into_iter().step_by(stride).collect();
     }
-    let z_min = p.get("zMin").and_then(Value::as_f64).filter(|v| v.is_finite());
-    let z_max = p.get("zMax").and_then(Value::as_f64).filter(|v| v.is_finite());
+    let z_min = number_param(cmd, p, "zMin")?;
+    let z_max = number_param(cmd, p, "zMax")?;
+    if let (Some(lo), Some(hi)) = (z_min, z_max)
+        && lo > hi
+    {
+        return Err(bad(cmd, "`zMin` must not exceed `zMax`"));
+    }
     if z_min.is_some() || z_max.is_some() {
         pts.retain(|q| z_min.is_none_or(|lo| q.z >= lo) && z_max.is_none_or(|hi| q.z <= hi));
     }
-    if let Some(voxel) = p.get("voxelSize").and_then(Value::as_f64) {
-        if !voxel.is_finite() || voxel <= 0.0 {
+    if let Some(voxel) = number_param(cmd, p, "voxelSize")? {
+        if voxel <= 0.0 {
             return Err(bad(cmd, "`voxelSize` must be a positive finite number"));
         }
         let tagged: Vec<(usize, Vec3)> = pts.iter().copied().enumerate().collect();
@@ -236,9 +473,40 @@ fn run_pc_export(s: &mut Session, p: &Value) -> Result<Value> {
     if pts.is_empty() {
         return Err(bad(cmd, "no POINT entities found to export"));
     }
-    let delim = p.get("delimiter").and_then(Value::as_str).unwrap_or(",");
-    let prec = p.get("precision").and_then(Value::as_u64).unwrap_or(3).min(10) as usize;
-    let header = p.get("header").and_then(Value::as_bool).unwrap_or(true);
+    let path_out = p.get("path").and_then(Value::as_str).map(str::trim).filter(|path| !path.is_empty());
+    let format = if let Some(value) = p.get("format") {
+        value
+            .as_str()
+            .map(str::to_ascii_lowercase)
+            .ok_or_else(|| bad(cmd, "`format` must be \"csv\" or \"xyz\""))?
+    } else if path_out.is_some_and(|path| std::path::Path::new(path).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("xyz"))) {
+        "xyz".to_string()
+    } else {
+        "csv".to_string()
+    };
+    if format != "csv" && format != "xyz" {
+        return Err(bad(cmd, "`format` must be \"csv\" or \"xyz\""));
+    }
+    let delim = match p.get("delimiter") {
+        None | Some(Value::Null) => {
+            if format == "xyz" { " " } else { "," }
+        }
+        Some(value) => value.as_str().ok_or_else(|| bad(cmd, "`delimiter` must be a string"))?,
+    };
+    if delim.is_empty() || delim.contains('\r') || delim.contains('\n') {
+        return Err(bad(cmd, "`delimiter` must be non-empty and fit on one line"));
+    }
+    let prec = match p.get("precision") {
+        None | Some(Value::Null) => 3,
+        Some(value) => value
+            .as_u64()
+            .filter(|precision| *precision <= 10)
+            .ok_or_else(|| bad(cmd, "`precision` must be an integer from 0 to 10"))? as usize,
+    };
+    let header = match p.get("header") {
+        None | Some(Value::Null) => format == "csv",
+        Some(value) => value.as_bool().ok_or_else(|| bad(cmd, "`header` must be a boolean"))?,
+    };
 
     let mut out = String::new();
     if header {
@@ -247,7 +515,29 @@ fn run_pc_export(s: &mut Session, p: &Value) -> Result<Value> {
     for (_, q) in &pts {
         out.push_str(&format!("{:.prec$}{delim}{:.prec$}{delim}{:.prec$}\n", q.x, q.y, q.z));
     }
-    Ok(json!({ "count": pts.len(), "text": out }))
+    if let Some(path) = path_out {
+        write_cloud_text(cmd, path, &out)?;
+    }
+    Ok(json!({ "count": pts.len(), "format": format, "text": out, "path": path_out }))
+}
+
+fn write_cloud_text(cmd: &str, path: &str, text: &str) -> Result<()> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        crate::file_access::check_write(path).map_err(|e| bad(cmd, e))?;
+        crate::atomic_write::write_atomic_making_folders(std::path::Path::new(path), text.as_bytes())
+            .map_err(|e| bad(cmd, format!("cannot write `{path}`: {e}")))
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let name = std::path::Path::new(path)
+            .file_name()
+            .map(|name| name.to_string_lossy().to_string())
+            .unwrap_or_else(|| path.to_string());
+        let deliver = super::file::deliver()
+            .ok_or_else(|| bad(cmd, "files can't be written in this build; omit `path` to get the text"))?;
+        deliver(&name, "text/plain", text.as_bytes()).map_err(|e| bad(cmd, format!("{name}: {e}")))
+    }
 }
 
 fn run_pc_filter(s: &mut Session, p: &Value) -> Result<Value> {
@@ -259,14 +549,19 @@ fn run_pc_filter(s: &mut Session, p: &Value) -> Result<Value> {
     let before = pts.len();
     let mut kept = pts.clone();
 
-    let z_min = p.get("zMin").and_then(Value::as_f64).filter(|v| v.is_finite());
-    let z_max = p.get("zMax").and_then(Value::as_f64).filter(|v| v.is_finite());
+    let z_min = number_param(cmd, p, "zMin")?;
+    let z_max = number_param(cmd, p, "zMax")?;
+    if let (Some(lo), Some(hi)) = (z_min, z_max)
+        && lo > hi
+    {
+        return Err(bad(cmd, "`zMin` must not exceed `zMax`"));
+    }
     if z_min.is_some() || z_max.is_some() {
         kept.retain(|(_, q)| z_min.is_none_or(|lo| q.z >= lo) && z_max.is_none_or(|hi| q.z <= hi));
     }
 
-    if let Some(sigma) = p.get("zSigma").and_then(Value::as_f64) {
-        if !sigma.is_finite() || sigma <= 0.0 {
+    if let Some(sigma) = number_param(cmd, p, "zSigma")? {
+        if sigma <= 0.0 {
             return Err(bad(cmd, "`zSigma` must be positive"));
         }
         if kept.len() >= 2 {
@@ -279,8 +574,8 @@ fn run_pc_filter(s: &mut Session, p: &Value) -> Result<Value> {
         }
     }
 
-    if let Some(tol) = p.get("deduplicateTol").and_then(Value::as_f64) {
-        if !tol.is_finite() || tol <= 0.0 {
+    if let Some(tol) = number_param(cmd, p, "deduplicateTol")? {
+        if tol <= 0.0 {
             return Err(bad(cmd, "`deduplicateTol` must be positive"));
         }
         let mut seen: HashMap<(i64, i64, i64), Vec<Vec3>> = HashMap::new();
@@ -296,8 +591,8 @@ fn run_pc_filter(s: &mut Session, p: &Value) -> Result<Value> {
         kept = deduped;
     }
 
-    if let Some(voxel) = p.get("voxelSize").and_then(Value::as_f64) {
-        if !voxel.is_finite() || voxel <= 0.0 {
+    if let Some(voxel) = number_param(cmd, p, "voxelSize")? {
+        if voxel <= 0.0 {
             return Err(bad(cmd, "`voxelSize` must be positive"));
         }
         kept = voxel_decimate(&kept, voxel);

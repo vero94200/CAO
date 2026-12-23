@@ -1,5 +1,5 @@
-use cadcraft_doc::{EntityKind, LwPolyline, Point as DocPoint, Polyline3d};
-use cadcraft_engine::Session;
+use cadcraft_doc::{EntityKind, Face3d, LwPolyline, Point as DocPoint, Polyline3d};
+use cadcraft_engine::{Input, Session};
 use cadcraft_geom::{PolyVertex, Vec2, Vec3};
 use serde_json::json;
 
@@ -95,4 +95,181 @@ fn pointcloud_and_mnt_workflow_end_to_end() {
     let obj = s.execute("mntexport", &json!({ "format": "obj" })).unwrap();
     assert_eq!(obj["triangles"], 2);
     assert!(obj["text"].as_str().unwrap().contains("f 1 2 3"));
+}
+
+#[test]
+fn mnt_builds_from_selected_points_and_polylines() {
+    let mut s = Session::new();
+    s.settings.pickfirst = true;
+    let point = s
+        .add_entity(EntityKind::Point(DocPoint { p: Vec3::new(0.0, 0.0, 1.0), angle: 0.0 }))
+        .unwrap();
+    let lw = s
+        .add_entity(EntityKind::LwPolyline(LwPolyline {
+            vertices: vec![PolyVertex::new(Vec2::new(10.0, 0.0)), PolyVertex::new(Vec2::new(10.0, 10.0))],
+            closed: false,
+            const_width: 0.0,
+            elevation: 2.0,
+            plinegen: false,
+        }))
+        .unwrap();
+    let p3d = s
+        .add_entity(EntityKind::Polyline3d(Polyline3d {
+            points: vec![Vec3::new(0.0, 10.0, 3.0), Vec3::new(5.0, 5.0, 4.0)],
+            closed: false,
+        }))
+        .unwrap();
+    s.set_selection(vec![point, lw, p3d]);
+
+    s.cmdline("mnt").unwrap();
+
+    assert!(s.running.is_none(), "{}", s.prompt_text());
+    let faces = s.doc().unwrap().model.iter().filter(|e| matches!(e.kind, EntityKind::Face3d(_))).count();
+    assert!(faces >= 3, "{faces} faces from five XYZ vertices");
+    let elevation = s.execute("mntelevation", &json!({ "point": [5.0, 5.0] })).unwrap();
+    assert_eq!(elevation["found"], true);
+    assert!((elevation["z"].as_f64().unwrap() - 4.0).abs() < 1e-9);
+}
+
+#[test]
+fn triangular_and_quadrilateral_face_vertices_remain_editable() {
+    let mut s = Session::new();
+    let triangular = s
+        .add_entity(EntityKind::Face3d(Face3d {
+            corners: [
+                Vec3::new(0.0, 0.0, 0.0),
+                Vec3::new(10.0, 0.0, 0.0),
+                Vec3::new(0.0, 10.0, 10.0),
+                Vec3::new(0.0, 10.0, 10.0),
+            ],
+            hidden_edges: 0,
+        }))
+        .unwrap();
+    assert_eq!(s.doc().unwrap().entity(triangular).unwrap().kind.grips().len(), 3);
+
+    let changed = s
+        .execute(
+            "properties.set",
+            &json!({ "handles": [triangular.hex()], "vertexIndex": 2, "vertexX": 2.0, "vertexY": 3.0, "vertexZ": 4.0 }),
+        )
+        .unwrap();
+    assert_eq!(changed["changed"], 1);
+    s.execute("grip.stretch", &json!({ "handle": triangular.hex(), "index": 2, "to": [5.0, 6.0] })).unwrap();
+    let EntityKind::Face3d(face) = &s.doc().unwrap().entity(triangular).unwrap().kind else { panic!() };
+    assert_eq!(face.corners[2], Vec3::new(5.0, 6.0, 4.0));
+    assert_eq!(face.corners[3], face.corners[2]);
+    assert_eq!(face.corners.len(), 4);
+
+    let quadrilateral = s
+        .add_entity(EntityKind::Face3d(Face3d {
+            corners: [
+                Vec3::new(0.0, 0.0, 0.0),
+                Vec3::new(10.0, 0.0, 0.0),
+                Vec3::new(10.0, 10.0, 1.0),
+                Vec3::new(0.0, 10.0, 2.0),
+            ],
+            hidden_edges: 0,
+        }))
+        .unwrap();
+    let changed = s
+        .execute(
+            "properties.set",
+            &json!({ "handles": [quadrilateral.hex()], "vertexIndex": 3, "vertexX": 1.0, "vertexY": 2.0, "vertexZ": 3.0 }),
+        )
+        .unwrap();
+    assert_eq!(changed["changed"], 1);
+    let EntityKind::Face3d(face) = &s.doc().unwrap().entity(quadrilateral).unwrap().kind else { panic!() };
+    assert_eq!(face.corners[3], Vec3::new(1.0, 2.0, 3.0));
+}
+
+#[test]
+fn pointcloud_commands_accept_command_line_parameters() {
+    let temp = crate::temp_dir::TempDir::new("pointcloud-command-line");
+    let input = temp.file("cloud.csv", "X,Y,Z\n0,0,10\n10,0,12\n10,10,14\n0,10,12\n");
+    let output = temp.path_str("cloud.xyz");
+    let mut s = Session::new();
+    s.settings.pickfirst = true;
+
+    s.cmdline("pcimport").unwrap();
+    assert!(s.prompt_text().contains("file path"), "{}", s.prompt_text());
+    s.cmdline(&input).unwrap();
+    assert!(s.running.is_none(), "{}", s.prompt_text());
+    assert_eq!(s.doc().unwrap().model.iter().filter(|e| matches!(e.kind, EntityKind::Point(_))).count(), 4);
+
+    let handles: Vec<_> = s.doc().unwrap().model.iter().map(|e| e.handle).collect();
+    s.set_selection(handles);
+    s.cmdline("pcexport").unwrap();
+    assert!(s.prompt_text().contains("Export format"), "{}", s.prompt_text());
+    s.cmdline("XYZ").unwrap();
+    s.cmdline(&output).unwrap();
+    assert!(s.running.is_none(), "{}", s.prompt_text());
+    let exported = std::fs::read_to_string(&output).unwrap();
+    assert_eq!(exported.lines().count(), 4);
+    assert!(exported.lines().all(|line| line.split_whitespace().count() == 3));
+
+    let handles: Vec<_> = s.doc().unwrap().model.iter().map(|e| e.handle).collect();
+    s.set_selection(handles);
+    s.cmdline("pcfilter").unwrap();
+    s.cmdline("Z minimum").unwrap();
+    assert!(s.prompt_text().contains("Minimum Z"), "{}", s.prompt_text());
+    s.cmdline("11").unwrap();
+    s.cmdline("").unwrap();
+    assert!(s.running.is_none(), "{}", s.prompt_text());
+    assert_eq!(s.doc().unwrap().model.iter().filter(|e| matches!(e.kind, EntityKind::Point(_))).count(), 3);
+
+    let handles: Vec<_> = s.doc().unwrap().model.iter().map(|e| e.handle).collect();
+    s.set_selection(handles);
+    s.cmdline("pcstats").unwrap();
+    assert!(s.running.is_none(), "{}", s.prompt_text());
+}
+
+#[test]
+fn mnt_commands_accept_command_line_parameters() {
+    let temp = crate::temp_dir::TempDir::new("mnt-command-line");
+    let input = temp.file("terrain.csv", "X,Y,Z\n0,0,10\n10,0,12\n10,10,14\n0,10,12\n");
+    let output = temp.path_str("terrain.csv");
+    let mut s = Session::new();
+    s.settings.pickfirst = true;
+
+    s.cmdline("mntimport").unwrap();
+    s.cmdline(&input).unwrap();
+    assert!(s.running.is_none(), "{}", s.prompt_text());
+    assert_eq!(s.doc().unwrap().model.iter().filter(|e| matches!(e.kind, EntityKind::Face3d(_))).count(), 2);
+
+    s.cmdline("mntstats").unwrap();
+    s.cmdline("mntelevation").unwrap();
+    s.cmdline("5,5").unwrap();
+    s.input(Input::Cancel).unwrap();
+    s.cmdline("mntvolume").unwrap();
+    s.cmdline("10").unwrap();
+    assert!(s.running.is_none(), "{}", s.prompt_text());
+
+    s.cmdline("mntcontours").unwrap();
+    s.cmdline("2").unwrap();
+    assert!(s.running.is_none(), "{}", s.prompt_text());
+    assert!(s.doc().unwrap().model.iter().any(|e| matches!(e.kind, EntityKind::Polyline3d(_))));
+
+    s.set_selection(Vec::new());
+    s.cmdline("mntprofile").unwrap();
+    s.cmdline("0,0").unwrap();
+    s.cmdline("10,10").unwrap();
+    s.cmdline("").unwrap();
+    s.cmdline("2.5").unwrap();
+    assert!(s.running.is_none(), "{}", s.prompt_text());
+
+    s.cmdline("mntexport").unwrap();
+    s.cmdline("CSV").unwrap();
+    s.cmdline(&output).unwrap();
+    assert!(s.running.is_none(), "{}", s.prompt_text());
+    assert!(std::fs::read_to_string(&output).unwrap().contains("ax,ay,az"));
+
+    s.set_selection(Vec::new());
+    s.cmdline("mntboundary").unwrap();
+    s.cmdline("0,0").unwrap();
+    s.cmdline("10,0").unwrap();
+    s.cmdline("10,10").unwrap();
+    s.cmdline("0,10").unwrap();
+    s.cmdline("").unwrap();
+    assert!(s.running.is_none(), "{}", s.prompt_text());
+    assert!(s.doc().unwrap().model.iter().any(|e| matches!(e.kind, EntityKind::Face3d(_))));
 }
