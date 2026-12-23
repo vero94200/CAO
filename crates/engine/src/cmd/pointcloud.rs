@@ -4,20 +4,37 @@ use cadcraft_doc::{EntityKind, Handle, Point as DocPoint};
 use cadcraft_geom::Vec3;
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use std::sync::OnceLock;
 
 use super::machines::{SelOutcome, SelectPhase, SelectRun};
 use super::{CommandSpec, bad, has_doc};
 use crate::{Accept, Input, Interactive, Prompt, Result, Session, Step};
 
 const MAX_CLOUD_POINTS: usize = 250_000;
+#[cfg(not(target_arch = "wasm32"))]
+const MAX_CLOUD_BYTES: usize = 512 << 20;
+
+/// Decode LAS/LAZ bytes into XYZ points, applying stride and the retained-point limit.
+/// Installed by the host from the lower `io` layer, keeping the engine I/O-agnostic.
+pub type LasReader = fn(&[u8], usize, usize) -> std::result::Result<(Vec<Vec3>, usize), String>;
+
+static LAS_READER: OnceLock<LasReader> = OnceLock::new();
+
+pub fn set_las_reader(reader: LasReader) {
+    let _ = LAS_READER.set(reader);
+}
+
+fn las_reader() -> Option<LasReader> {
+    LAS_READER.get().copied()
+}
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
-        CommandSpec::new("pcimport", "Import point cloud (XYZ/CSV/PTS)", run_pc_import)
+        CommandSpec::new("pcimport", "Import point cloud (XYZ/CSV/PTS/LAS/LAZ)", run_pc_import)
             .enabled(has_doc)
             .interactive(|_| Ok(Box::new(PcImportM)))
-            .menu(&["Terrassement", "Point Cloud", "Import (XYZ/CSV/PTS)"])
-            .params("{path?: string, data?: string, layer?: string, stride?: integer >= 1, voxelSize?: number > 0, zMin?: number, zMax?: number}"),
+            .menu(&["Terrassement", "Point Cloud", "Import (XYZ/CSV/PTS/LAS/LAZ)"])
+            .params("{path?: string, data?: string, layer?: string, stride?: integer >= 1, voxelSize?: number > 0, zMin?: number, zMax?: number} (XYZ/CSV/PTS text or LAS/LAZ binary file path)"),
         CommandSpec::new("pcexport", "Export point cloud (CSV/XYZ)", run_pc_export)
             .enabled(has_doc)
             .noundo()
@@ -46,7 +63,7 @@ impl Interactive for PcImportM {
     }
 
     fn prompt(&self, _s: &Session) -> Prompt {
-        Prompt::new("Specify XYZ/CSV/PTS point cloud file path", Accept::TEXT)
+        Prompt::new("Specify XYZ/CSV/PTS/LAS/LAZ point cloud file path", Accept::TEXT)
     }
 
     fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
@@ -277,7 +294,20 @@ fn target_points(s: &Session, p: &Value) -> Result<Vec<(Handle, Vec3)>> {
     Ok(out)
 }
 
+#[cfg(test)]
 fn parse_cloud_points(data: &str) -> std::result::Result<Vec<Vec3>, String> {
+    parse_cloud_points_sampled(data, 1, MAX_CLOUD_POINTS).map(|(points, _)| points)
+}
+
+/// Parse text points, retaining every `stride`th valid point. The second tuple
+/// value is the number of valid source points, before stride.
+fn parse_cloud_points_sampled(data: &str, stride: usize, max_points: usize) -> std::result::Result<(Vec<Vec3>, usize), String> {
+    if stride == 0 {
+        return Err("stride must be at least 1".into());
+    }
+    if max_points == 0 {
+        return Err("the point limit must be greater than zero".into());
+    }
     let mut lines = data
         .lines()
         .map(str::trim)
@@ -294,6 +324,7 @@ fn parse_cloud_points(data: &str) -> std::result::Result<Vec<Vec3>, String> {
     };
 
     let mut points = Vec::new();
+    let mut parsed = 0usize;
     let mut skipped_first = false;
     for (idx, line) in std::iter::once(first).chain(lines).enumerate() {
         let fields: Vec<&str> = match delimiter {
@@ -319,7 +350,7 @@ fn parse_cloud_points(data: &str) -> std::result::Result<Vec<Vec3>, String> {
             }
             n if n >= 5 => &fields[..3],
             _ => {
-                if points.is_empty() && !skipped_first {
+                if parsed == 0 && !skipped_first {
                     skipped_first = true;
                     continue;
                 }
@@ -327,21 +358,21 @@ fn parse_cloud_points(data: &str) -> std::result::Result<Vec<Vec3>, String> {
             }
         };
         let Some(x) = parse_num(coords[0]) else {
-            if points.is_empty() && !skipped_first {
+            if parsed == 0 && !skipped_first {
                 skipped_first = true;
                 continue;
             }
             return Err(format!("line {}: invalid X coordinate", idx + 1));
         };
         let Some(y) = parse_num(coords[1]) else {
-            if points.is_empty() && !skipped_first {
+            if parsed == 0 && !skipped_first {
                 skipped_first = true;
                 continue;
             }
             return Err(format!("line {}: invalid Y coordinate", idx + 1));
         };
         let Some(z) = parse_num(coords[2]) else {
-            if points.is_empty() && !skipped_first {
+            if parsed == 0 && !skipped_first {
                 skipped_first = true;
                 continue;
             }
@@ -351,15 +382,19 @@ fn parse_cloud_points(data: &str) -> std::result::Result<Vec<Vec3>, String> {
         if !pt.is_finite() {
             return Err(format!("line {}: non-finite coordinate", idx + 1));
         }
-        points.push(pt);
-        if points.len() > MAX_CLOUD_POINTS {
-            return Err(format!("point cloud exceeds {MAX_CLOUD_POINTS} points; use stride or split the file"));
+        let keep = parsed.is_multiple_of(stride);
+        parsed = parsed.checked_add(1).ok_or_else(|| "the point count overflowed".to_string())?;
+        if keep {
+            if points.len() >= max_points {
+                return Err(format!("point cloud exceeds {max_points} points after stride; split the file"));
+            }
+            points.push(pt);
         }
     }
     if points.is_empty() {
         return Err("no valid 3D points found in point cloud data".into());
     }
-    Ok(points)
+    Ok((points, parsed))
 }
 
 fn parse_num(s: &str) -> Option<f64> {
@@ -402,29 +437,67 @@ fn voxel_decimate<T: Copy>(items: &[(T, Vec3)], voxel: f64) -> Vec<(T, Vec3)> {
     out
 }
 
+pub(super) struct LoadedCloud {
+    pub points: Vec<Vec3>,
+    pub parsed: usize,
+}
+
+pub(super) fn cloud_stride(cmd: &str, p: &Value) -> Result<usize> {
+    let Some(value) = p.get("stride") else {
+        return Ok(1);
+    };
+    value
+        .as_u64()
+        .filter(|stride| *stride >= 1)
+        .and_then(|stride| usize::try_from(stride).ok())
+        .ok_or_else(|| bad(cmd, "`stride` must be an integer >= 1"))
+}
+
+fn read_cloud_bytes(cmd: &str, path: &str) -> Result<Vec<u8>> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        crate::file_access::check_read(path).map_err(|e| bad(cmd, e))?;
+        crate::capped_read::read_capped(std::path::Path::new(path), MAX_CLOUD_BYTES)
+            .map_err(|e| bad(cmd, format!("cannot read `{path}`: {e}")))
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (cmd, path);
+        Err(bad(cmd, "file paths are not available on the web; use `data` for text point clouds"))
+    }
+}
+
+pub(super) fn is_las_path(path: &str) -> bool {
+    std::path::Path::new(path).extension().is_some_and(|ext| {
+        ext.to_str().is_some_and(|ext| ext.eq_ignore_ascii_case("las") || ext.eq_ignore_ascii_case("laz"))
+    })
+}
+
+/// Load either a text cloud or a LAS/LAZ file. The host installs the LAS reader
+/// from `cadcraft-io`; text input remains available without that hook.
+pub(super) fn load_cloud(cmd: &str, p: &Value, max_points: usize) -> Result<LoadedCloud> {
+    let stride = cloud_stride(cmd, p)?;
+    if let Some(data) = p.get("data").and_then(Value::as_str) {
+        let (points, parsed) = parse_cloud_points_sampled(data, stride, max_points).map_err(|e| bad(cmd, e))?;
+        return Ok(LoadedCloud { points, parsed });
+    }
+    let Some(path) = p.get("path").and_then(Value::as_str).map(str::trim).filter(|path| !path.is_empty()) else {
+        return Err(bad(cmd, "provide `path` to an XYZ/CSV/PTS/LAS/LAZ file or `data` with text contents"));
+    };
+    let bytes = read_cloud_bytes(cmd, path)?;
+    if is_las_path(path) || bytes.starts_with(b"LASF") {
+        let reader = las_reader().ok_or_else(|| bad(cmd, "LAS/LAZ import is not available in this build"))?;
+        let (points, parsed) = reader(&bytes, stride, max_points).map_err(|e| bad(cmd, e))?;
+        return Ok(LoadedCloud { points, parsed });
+    }
+    let data = String::from_utf8(bytes).map_err(|e| bad(cmd, format!("cannot read `{path}` as text: {e}")))?;
+    let (points, parsed) = parse_cloud_points_sampled(&data, stride, max_points).map_err(|e| bad(cmd, e))?;
+    Ok(LoadedCloud { points, parsed })
+}
+
 fn run_pc_import(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "pcimport";
-    let owned_data: String;
-    let data = if let Some(data) = p.get("data").and_then(Value::as_str) {
-        data
-    } else if let Some(path) = p.get("path").and_then(Value::as_str).map(str::trim).filter(|path| !path.is_empty()) {
-        crate::file_access::check_read(path).map_err(|e| bad(cmd, e))?;
-        owned_data = std::fs::read_to_string(path).map_err(|e| bad(cmd, format!("cannot read `{path}`: {e}")))?;
-        owned_data.as_str()
-    } else {
-        return Err(bad(cmd, "provide `path` to an XYZ/CSV/PTS file or `data` with its contents"));
-    };
-    let mut pts = parse_cloud_points(data).map_err(|e| bad(cmd, e))?;
-    let parsed = pts.len();
-
-    if let Some(value) = p.get("stride") {
-        let stride = value
-            .as_u64()
-            .filter(|stride| *stride >= 1)
-            .and_then(|stride| usize::try_from(stride).ok())
-            .ok_or_else(|| bad(cmd, "`stride` must be an integer >= 1"))?;
-        pts = pts.into_iter().step_by(stride).collect();
-    }
+    let LoadedCloud { points: mut pts, parsed } = load_cloud(cmd, p, MAX_CLOUD_POINTS)?;
     let z_min = number_param(cmd, p, "zMin")?;
     let z_max = number_param(cmd, p, "zMax")?;
     if let (Some(lo), Some(hi)) = (z_min, z_max)
@@ -670,6 +743,15 @@ mod tests {
         assert_eq!(pts.len(), 3);
         assert_eq!(pts[0], Vec3::new(10.0, 20.0, 5.5));
         assert_eq!(pts[2], Vec3::new(10.0, 21.0, 6.5));
+    }
+
+    #[test]
+    fn text_stride_retains_source_count_and_respects_limit() {
+        let data = "0 0 10\n1 1 11\n2 2 12\n3 3 13\n";
+        let (points, parsed) = parse_cloud_points_sampled(data, 2, 10).unwrap();
+        assert_eq!(parsed, 4);
+        assert_eq!(points, vec![Vec3::new(0.0, 0.0, 10.0), Vec3::new(2.0, 2.0, 12.0)]);
+        assert!(parse_cloud_points_sampled(data, 1, 3).is_err());
     }
 
     #[test]

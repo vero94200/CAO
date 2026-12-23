@@ -273,3 +273,54 @@ fn mnt_commands_accept_command_line_parameters() {
     assert!(s.running.is_none(), "{}", s.prompt_text());
     assert!(s.doc().unwrap().model.iter().any(|e| matches!(e.kind, EntityKind::Face3d(_))));
 }
+
+fn install_las_reader() {
+    cadcraft_engine::cmd::pointcloud::set_las_reader(|bytes, stride, max_points| {
+        cadcraft_io::pointcloud::read_las(bytes, stride, max_points).map_err(|e| e.to_string())
+    });
+}
+
+fn cloud_bytes(compressed: bool) -> Vec<u8> {
+    let mut builder = las::Builder::from((1, 4));
+    builder.point_format = las::point::Format::new(if compressed { 0x80 } else { 0 }).unwrap();
+    let header = builder.into_header().unwrap();
+    let mut writer = las::Writer::new(std::io::Cursor::new(Vec::new()), header).unwrap();
+    for (x, y, z) in [(0.0, 0.0, 10.0), (10.0, 0.0, 12.0), (10.0, 10.0, 14.0), (0.0, 10.0, 12.0)] {
+        writer.write_point(las::Point { x, y, z, ..Default::default() }).unwrap();
+    }
+    writer.into_inner().unwrap().into_inner()
+}
+
+#[test]
+fn las_laz_import_feeds_point_cloud_and_terrain_commands() {
+    install_las_reader();
+    let temp = crate::temp_dir::TempDir::new("pointcloud-las-laz");
+    let las = temp.file("cloud.las", cloud_bytes(false));
+    let laz = temp.file("cloud.laz", cloud_bytes(true));
+
+    let mut session = Session::new();
+    let imported = session.execute("pcimport", &json!({ "path": las })).unwrap();
+    assert_eq!(imported["parsed"], 4);
+    assert_eq!(imported["imported"], 4);
+    let mnt = session.execute("mnt", &json!({})).unwrap();
+    assert_eq!(mnt["triangles"], 2);
+    assert_eq!(session.execute("mntelevation", &json!({ "point": [5.0, 5.0] })).unwrap()["found"], true);
+
+    let mut compressed = Session::new();
+    let imported = compressed.execute("pcimport", &json!({ "path": laz })).unwrap();
+    assert_eq!(imported["parsed"], 4);
+    assert_eq!(imported["imported"], 4);
+    assert_eq!(compressed.execute("pcstats", &json!({})).unwrap()["count"], 4);
+
+    let mut sampled = Session::new();
+    let imported = sampled.execute("pcimport", &json!({ "path": laz, "stride": 2 })).unwrap();
+    assert_eq!(imported["parsed"], 4);
+    assert_eq!(imported["imported"], 2);
+
+    for path in [&las, &laz] {
+        let mut terrain = Session::new();
+        let result = terrain.execute("mntimport", &json!({ "path": path })).unwrap();
+        assert_eq!(result["points"], 4);
+        assert_eq!(result["triangles"], 2);
+    }
+}

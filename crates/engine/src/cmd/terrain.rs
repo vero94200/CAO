@@ -23,10 +23,10 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("mntpoint", "Create terrain by picking new points", run_mnt)
             .interactive(|_| Ok(Box::new(MntM::default())))
             .menu(&["Terrassement", "MNT", "Pick points and elevations"]),
-        CommandSpec::new("mntimport", "Import survey points and create terrain surface", run_mnt_import)
+        CommandSpec::new("mntimport", "Import survey points or LAS/LAZ and create terrain surface", run_mnt_import)
             .interactive(|_| Ok(Box::new(MntImportM)))
-            .menu(&["Terrassement", "MNT", "Import points (CSV/TXT)"])
-            .params("{path?: string, data?: string} (CSV/TXT file path or contents with X,Y,Z or ID,X,Y,Z; creates POINT entities and a Delaunay 3DFACE surface)"),
+            .menu(&["Terrassement", "MNT", "Import points (CSV/TXT/LAS/LAZ)"])
+            .params("{path?: string, data?: string, stride?: integer >= 1} (CSV/TXT file path or contents with X,Y,Z or ID,X,Y,Z, or a LAS/LAZ file path; creates POINT entities and a Delaunay 3DFACE surface)"),
         CommandSpec::new("mntcontours", "Generate terrain contour lines", run_mnt_contours)
             .interactive(|_| Ok(Box::new(MntContoursM)))
             .menu(&["Terrassement", "MNT", "Contour lines"])
@@ -274,20 +274,24 @@ fn run_mnt(s: &mut Session, p: &Value) -> Result<Value> {
     create_surface(s, &points)
 }
 
-/// MNTIMPORT accepts survey text (`data`) or a file path (`path`).
+/// MNTIMPORT accepts survey text (`data`), a CSV/TXT path, or a LAS/LAZ path.
 fn run_mnt_import(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "mntimport";
-    let owned_data: String;
-    let data = if let Some(d) = p.get("data").and_then(Value::as_str) {
-        d
+    let stride = super::pointcloud::cloud_stride(cmd, p)?;
+    let (points, las_loaded) = if let Some(data) = p.get("data").and_then(Value::as_str) {
+        (parse_survey_points(data).map_err(|e| bad(cmd, e))?, false)
     } else if let Some(path) = p.get("path").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
-        crate::file_access::check_read(path).map_err(|e| bad(cmd, e))?;
-        owned_data = std::fs::read_to_string(path).map_err(|e| bad(cmd, format!("cannot read `{path}`: {e}")))?;
-        owned_data.as_str()
+        if super::pointcloud::is_las_path(path) {
+            (super::pointcloud::load_cloud(cmd, p, MAX_POINTS)?.points, true)
+        } else {
+            crate::file_access::check_read(path).map_err(|e| bad(cmd, e))?;
+            let data = std::fs::read_to_string(path).map_err(|e| bad(cmd, format!("cannot read `{path}`: {e}")))?;
+            (parse_survey_points(&data).map_err(|e| bad(cmd, e))?, false)
+        }
     } else {
-        return Err(bad(cmd, "provide `path` to a CSV/TXT file or `data` with its contents"));
+        return Err(bad(cmd, "provide `path` to a CSV/TXT/LAS/LAZ file or `data` with text contents"));
     };
-    let points = parse_survey_points(data).map_err(|e| bad(cmd, e))?;
+    let points = if las_loaded { points } else { points.into_iter().step_by(stride).collect() };
     if points.len() < 3 {
         return Err(bad(cmd, "at least three valid survey points are required"));
     }
@@ -316,7 +320,7 @@ struct MntImportM;
 impl Interactive for MntImportM {
     fn name(&self) -> &'static str { "MNTIMPORT" }
     fn prompt(&self, _s: &Session) -> Prompt {
-        Prompt::new("Specify CSV/TXT survey file path", Accept::TEXT)
+        Prompt::new("Specify CSV/TXT/LAS/LAZ survey file path", Accept::TEXT)
     }
     fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
         match i {
