@@ -1275,6 +1275,8 @@ pub fn shortcuts(app: &mut CadApp, ctx: &egui::Context) {
         Command { id: String, from_clipboard: bool },
         PasteTable(String),
         PasteImage(Vec<u8>),
+        CommandLineCopy { cut: bool },
+        CommandLinePaste(String),
     }
 
     let mut queue: Vec<QueuedShortcut> = Vec::new();
@@ -1294,6 +1296,19 @@ pub fn shortcuts(app: &mut CadApp, ctx: &egui::Context) {
                 queue.push(QueuedShortcut::PasteTable(tsv));
             }
             crate::clipboard::ShortcutAction::PasteImage(png) => queue.push(QueuedShortcut::PasteImage(png)),
+            crate::clipboard::ShortcutAction::CommandLineCopy { cut } => {
+                let id = if cut { "cutclip" } else { "copyclip" };
+                if !seen_cmds.contains(&id.to_string()) {
+                    seen_cmds.push(id.to_string());
+                }
+                queue.push(QueuedShortcut::CommandLineCopy { cut });
+            }
+            crate::clipboard::ShortcutAction::CommandLinePaste(text) => {
+                if !seen_cmds.contains(&"pasteclip".to_string()) {
+                    seen_cmds.push("pasteclip".to_string());
+                }
+                queue.push(QueuedShortcut::CommandLinePaste(text));
+            }
         }
     }
     ctx.input_mut(|i| {
@@ -1306,6 +1321,14 @@ pub fn shortcuts(app: &mut CadApp, ctx: &egui::Context) {
     });
     for item in queue {
         let (id, from_clipboard) = match item {
+            QueuedShortcut::CommandLineCopy { cut } => {
+                app.cmd.copy_clipboard(ctx, cut);
+                continue;
+            }
+            QueuedShortcut::CommandLinePaste(text) => {
+                crate::cmdline::paste_clipboard(app, &text);
+                continue;
+            }
             QueuedShortcut::PasteTable(tsv) => {
                 app.cmd.buffer.clear();
                 if let Err(e) = app.session.start_paste_table(&tsv, None) {

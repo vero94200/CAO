@@ -302,6 +302,24 @@ impl CmdLine {
         self.locked_second = None;
     }
 
+    /// Copy the whole command-line buffer, optionally cutting it after copying.
+    /// The drawing clipboard is left untouched: an empty buffer still means Copy/Cut objects.
+    pub(crate) fn copy_clipboard(&mut self, ctx: &egui::Context, cut: bool) {
+        if self.buffer.is_empty() {
+            return;
+        }
+        ctx.copy_text(self.buffer.clone());
+        if cut {
+            self.clear_entry();
+            self.typed_since_selection = true;
+        }
+    }
+
+    /// Whether text can be inserted into the single-line command buffer.
+    pub(crate) fn can_paste_clipboard(text: &str) -> bool {
+        !text.is_empty() && !text.contains(['\r', '\n'])
+    }
+
     /// Backspace at the command line: erase the last character, or the first Dynamic Input
     /// value's last character while its box is active (the separator and second value stay).
     fn backspace(&mut self) {
@@ -322,6 +340,18 @@ impl CmdLine {
         self.options.as_ref()?;
         self.option_rows.iter().find(|(r, _)| r.contains(at)).map(|(_, k)| k.clone())
     }
+}
+
+/// Paste plain text at the command-line cursor (currently the end of the buffer).
+/// Newlines belong to table/object paste workflows, not to this single-line editor.
+pub(crate) fn paste_clipboard(app: &mut CadApp, text: &str) {
+    if !CmdLine::can_paste_clipboard(text) {
+        return;
+    }
+    app.cmd.preedit.clear();
+    let frame = dyn_frame(app);
+    app.cmd.type_text(text, frame);
+    app.cmd.note_typing();
 }
 
 /// Keep the options menu only while its prompt is on screen with Dynamic Input and DYNPROMPT on.
@@ -1067,6 +1097,36 @@ mod tests {
         // Without the definition ΛΙΝΕ completes as LINE.
         let plain = Session::new();
         assert!(suggestions_in(&plain, "ΛΙΝΕ").iter().any(|s| s.id == "LINE"));
+    }
+
+    #[test]
+    fn command_line_clipboard_copy_cut_and_paste_text() {
+        let mut app = CadApp::new(Session::new(), crate::Services::default());
+        app.cmd.buffer = "lin".to_string();
+        let ctx = egui::Context::default();
+        let dispatch = |app: &mut CadApp, events: Vec<Event>| {
+            ctx.begin_pass(egui::RawInput { events, ..Default::default() });
+            crate::menus::shortcuts(app, &ctx);
+            let mut out = ctx.end_pass();
+            out.textures_delta.clear();
+            out
+        };
+
+        let copied = dispatch(&mut app, vec![Event::Copy]);
+        assert!(copied.platform_output.commands.iter().any(|command| {
+            matches!(command, egui::OutputCommand::CopyText(text) if text == "lin")
+        }));
+        assert_eq!(app.cmd.buffer, "lin");
+
+        let cut = dispatch(&mut app, vec![Event::Cut]);
+        assert!(cut.platform_output.commands.iter().any(|command| {
+            matches!(command, egui::OutputCommand::CopyText(text) if text == "lin")
+        }));
+        assert!(app.cmd.buffer.is_empty());
+
+        dispatch(&mut app, vec![Event::Paste("rectang".into())]);
+        assert_eq!(app.cmd.buffer, "rectang");
+        assert!(app.session.clipboard.is_empty());
     }
 
     #[test]
