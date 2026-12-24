@@ -31,10 +31,10 @@ pub fn specs() -> Vec<CommandSpec> {
             .interactive(|_| Ok(Box::new(MntContoursM)))
             .menu(&["Terrassement", "MNT", "Contour lines"])
             .params("{interval?: number} (positive contour interval, default 1.0; reads 3DFACE terrain triangles and creates Polyline3d contours)"),
-        CommandSpec::new("mntboundary", "Clip terrain surface to a convex boundary", run_mnt_boundary)
+        CommandSpec::new("mntboundary", "Clip terrain surface to a convex or concave polygon boundary", run_mnt_boundary)
             .interactive(|_| Ok(Box::new(MntBoundaryM::default())))
             .menu(&["Terrassement", "MNT", "Set boundary"])
-            .params("{boundary?: [[x,y], ...], handles?: [hex]} (convex polygon or selected polyline; clips existing 3DFACE triangles)"),
+            .params("{boundary?: [[x,y], ...], handles?: [hex]} (convex or concave polygon, even-odd for self-intersecting outlines, or selected polyline; clips existing 3DFACE triangles)"),
         CommandSpec::new("mntelevation", "Query elevation and slope on terrain surface", run_mnt_elevation)
             .enabled(always)
             .noundo()
@@ -590,10 +590,9 @@ fn boundary_from_selection(s: &Session, handles: &[cadcraft_doc::Handle]) -> Opt
 
 
 
-/// Clip the current 3DFACE terrain to a convex XY boundary. Z is interpolated on
+/// Clip the current 3DFACE terrain to an XY polygon boundary. Convex and concave polygons
+/// are supported; self-intersecting outlines follow the even-odd rule. Z is interpolated on
 /// each source triangle, so newly-created boundary vertices remain on the TIN plane.
-/// The convex-boundary restriction is deliberate: arbitrary concave/multipart site
-/// limits need polygon decomposition before they can be handled without gaps/overlaps.
 fn run_mnt_boundary(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "mntboundary";
     let mut boundary: Vec<Vec3> = if let Some(raw) = p.get("boundary").and_then(Value::as_array) {
@@ -627,10 +626,18 @@ fn run_mnt_boundary(s: &mut Session, p: &Value) -> Result<Value> {
     if boundary.len() < 3 || polygon_area2(&boundary).abs() <= 1e-12 {
         return Err(bad(cmd, "the boundary is degenerate or has zero area"));
     }
-    if !is_convex_polygon(&boundary) {
-        return Err(bad(cmd, "the boundary must be a simple convex polygon; concave boundaries are not supported yet"));
-    }
+    let convex = is_convex_polygon(&boundary);
     if polygon_area2(&boundary) < 0.0 { boundary.reverse(); }
+    let polygon_clip = if convex {
+        None
+    } else {
+        let xy: Vec<Vec2> = boundary.iter().map(|p| p.xy()).collect();
+        if xy.len() > cadcraft_render::clip::MAX_CLIP_POINTS {
+            return Err(bad(cmd, format!("the boundary has too many vertices (maximum {})", cadcraft_render::clip::MAX_CLIP_POINTS)));
+        }
+        Some(cadcraft_render::clip::PolyClip::new(&xy)
+            .ok_or_else(|| bad(cmd, "the boundary is degenerate or has zero area"))?)
+    };
 
     let source: Vec<(cadcraft_doc::Handle, [Vec3; 3])> = s.doc()?.model.iter().filter_map(|entity| {
         if let EntityKind::Face3d(face) = &entity.kind {
@@ -643,11 +650,16 @@ fn run_mnt_boundary(s: &mut Session, p: &Value) -> Result<Value> {
 
     let mut replacements: Vec<[Vec3; 3]> = Vec::new();
     for (_, tri) in &source {
-        let clipped = clip_triangle_to_convex_boundary(*tri, &boundary);
-        if clipped.len() >= 3 {
-            for i in 1..clipped.len()-1 {
-                let t = [clipped[0], clipped[i], clipped[i+1]];
-                if orient(t[0], t[1], t[2]).abs() > 1e-12 { replacements.push(t); }
+        if let Some(clip) = &polygon_clip {
+            let pieces = clip_triangle_to_polygon(*tri, clip).map_err(|e| bad(cmd, e))?;
+            replacements.extend(pieces);
+        } else {
+            let clipped = clip_triangle_to_convex_boundary(*tri, &boundary);
+            if clipped.len() >= 3 {
+                for i in 1..clipped.len()-1 {
+                    let t = [clipped[0], clipped[i], clipped[i+1]];
+                    if orient(t[0], t[1], t[2]).abs() > 1e-12 { replacements.push(t); }
+                }
             }
         }
     }
@@ -703,6 +715,34 @@ fn clip_triangle_to_convex_boundary(tri: [Vec3; 3], boundary: &[Vec3]) -> Vec<Ve
 
 fn cross_xy(a: Vec3, b: Vec3, p: Vec3) -> f64 {
     (b.x-a.x)*(p.y-a.y)-(b.y-a.y)*(p.x-a.x)
+}
+
+/// Clip one 3D source triangle against an arbitrary polygon and interpolate Z on the result.
+fn clip_triangle_to_polygon(
+    tri: [Vec3; 3],
+    clip: &cadcraft_render::clip::PolyClip,
+) -> std::result::Result<Vec<[Vec3; 3]>, String> {
+    let xy = [tri[0].xy(), tri[1].xy(), tri[2].xy()];
+    if clip.may_leave_out(&xy) {
+        return Err("the boundary is too complex to clip completely".into());
+    }
+    let (clipped, whole) = clip.clip_triangles_within(&xy, usize::MAX);
+    if !whole {
+        return Err("the boundary or terrain is too complex to clip completely".into());
+    }
+    let mut out = Vec::new();
+    for t in clipped.as_chunks::<3>().0 {
+        let mut out_tri = [Vec3::ZERO; 3];
+        for (dst, p) in out_tri.iter_mut().zip(t) {
+            let z = interpolate_z_on_triangle(tri, *p)
+                .ok_or_else(|| "could not interpolate terrain elevation on a clipped triangle".to_string())?;
+            *dst = Vec3::new(p.x, p.y, z);
+        }
+        if orient(out_tri[0], out_tri[1], out_tri[2]).abs() > 1e-12 {
+            out.push(out_tri);
+        }
+    }
+    Ok(out)
 }
 
 /// Generate contour segments from existing 3DFACE terrain triangles.
@@ -994,15 +1034,28 @@ fn terrain_faces(s: &Session) -> Result<Vec<[Vec3; 3]>> {
     Ok(faces)
 }
 
-fn interpolate_on_triangle(tri: [Vec3; 3], xy: Vec2) -> Option<(f64, f64)> {
+fn triangle_barycentric(tri: [Vec3; 3], xy: Vec2) -> Option<(f64, f64, f64)> {
     let [a, b, c] = tri;
     let denom = (b.y - c.y) * (a.x - c.x) + (c.x - b.x) * (a.y - c.y);
-    if denom.abs() <= 1e-12 {
+    if !denom.is_finite() || denom.abs() <= 1e-12 {
         return None;
     }
     let w0 = ((b.y - c.y) * (xy.x - c.x) + (c.x - b.x) * (xy.y - c.y)) / denom;
     let w1 = ((c.y - a.y) * (xy.x - c.x) + (a.x - c.x) * (xy.y - c.y)) / denom;
     let w2 = 1.0 - w0 - w1;
+    (w0.is_finite() && w1.is_finite() && w2.is_finite()).then_some((w0, w1, w2))
+}
+
+fn interpolate_z_on_triangle(tri: [Vec3; 3], xy: Vec2) -> Option<f64> {
+    let [a, b, c] = tri;
+    let (w0, w1, w2) = triangle_barycentric(tri, xy)?;
+    let z = w0 * a.z + w1 * b.z + w2 * c.z;
+    z.is_finite().then_some(z)
+}
+
+fn interpolate_on_triangle(tri: [Vec3; 3], xy: Vec2) -> Option<(f64, f64)> {
+    let [a, b, c] = tri;
+    let (w0, w1, w2) = triangle_barycentric(tri, xy)?;
     let eps = -1e-9;
     if w0 >= eps && w1 >= eps && w2 >= eps {
         let z = w0 * a.z + w1 * b.z + w2 * c.z;

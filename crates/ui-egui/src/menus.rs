@@ -763,6 +763,11 @@ pub fn tree(app: &CadApp) -> Vec<(String, Vec<Entry>)> {
     let user = &app.ui.shortcuts;
     let mut add = |path: &[&str], label: &str, id: &str, shortcut: Option<&str>, enabled: bool| {
         let Some((top, rest)) = path.split_first() else { return };
+        if !out.iter().any(|(menu, _)| menu == top) {
+            // Custom menus stay outside the AutoCAD reference catalog; keep Help last.
+            let at = out.iter().position(|(menu, _)| menu == "Help").unwrap_or(out.len());
+            out.insert(at, (top.to_string(), Vec::new()));
+        }
         let Some((_, entries)) = out.iter_mut().find(|(m, _)| m == top) else { return };
         let mut cur = entries;
         let n = rest.len();
@@ -1524,11 +1529,22 @@ mod reference_order_tests {
     fn menus_follow_the_reference_tree() {
         let app = CadApp::new(Session::new(), Services::default());
         let mut failures = Vec::new();
-        for (menu, entries) in tree(&app) {
+        let tree = tree(&app);
+        for menu in super::MENUS.iter().copied() {
+            let (_, entries) = tree.iter().find(|(name, _)| name.as_str() == menu).unwrap_or_else(|| panic!("{menu} is missing from the menu tree"));
             let r = reference().iter().find(|r| r.label == menu).unwrap_or_else(|| panic!("{menu} is not in the reference tree"));
-            check(&menu, &entries, &r.children, &mut failures);
+            check(menu, entries, &r.children, &mut failures);
         }
         assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn terrain_menu_is_in_the_menu_tree() {
+        let app = CadApp::new(Session::new(), Services::default());
+        let tree = tree(&app);
+        let (_, entries) = tree.iter().find(|(name, _)| name == "Terrassement").unwrap_or_else(|| panic!("Terrassement menu is missing"));
+        assert!(entries.iter().any(|entry| matches!(entry, Entry::Sub { label, .. } if label == "MNT")));
+        assert!(entries.iter().any(|entry| matches!(entry, Entry::Sub { label, .. } if label == "Point Cloud")));
     }
 
     #[test]

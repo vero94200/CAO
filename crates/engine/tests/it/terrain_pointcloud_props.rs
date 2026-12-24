@@ -324,3 +324,77 @@ fn las_laz_import_feeds_point_cloud_and_terrain_commands() {
         assert_eq!(result["triangles"], 2);
     }
 }
+
+fn square_terrain() -> Session {
+    let mut s = Session::new();
+    s.execute("mnt", &json!({ "points": [[0, 0, 0], [10, 0, 10], [10, 10, 30], [0, 10, 20]] })).unwrap();
+    s
+}
+
+fn terrain_faces(s: &Session) -> Vec<[Vec3; 3]> {
+    s.doc().unwrap().model.iter().filter_map(|e| match &e.kind {
+        EntityKind::Face3d(face) => Some([face.corners[0], face.corners[1], face.corners[2]]),
+        _ => None,
+    }).collect()
+}
+
+fn triangle_area2d(t: [Vec3; 3]) -> f64 {
+    ((t[1].x - t[0].x) * (t[2].y - t[0].y) - (t[1].y - t[0].y) * (t[2].x - t[0].x)).abs() * 0.5
+}
+
+#[test]
+fn mntboundary_still_clips_a_convex_polygon() {
+    let mut s = square_terrain();
+    let result = s.execute("mntboundary", &json!({ "boundary": [[2, 2], [8, 2], [8, 8], [2, 8]] })).unwrap();
+    assert_eq!(result["removedTriangles"], 2);
+    let stats = s.execute("mntstats", &json!({})).unwrap();
+    assert!((stats["area2d"].as_f64().unwrap() - 36.0).abs() < 1e-6);
+}
+
+#[test]
+fn mntboundary_clips_a_concave_polygon_and_interpolates_z() {
+    let mut s = square_terrain();
+    // Clockwise L-shaped boundary: the square 0..10 without its top-right quarter.
+    let result = s.execute("mntboundary", &json!({ "boundary": [[0, 10], [5, 10], [5, 5], [10, 5], [10, 0], [0, 0]] })).unwrap();
+    assert_eq!(result["removedTriangles"], 2);
+    assert!(result["createdTriangles"].as_u64().unwrap() > 0);
+
+    let faces = terrain_faces(&s);
+    let area: f64 = faces.iter().map(|t| triangle_area2d(*t)).sum();
+    assert!((area - 75.0).abs() < 1e-6, "area: {area}");
+    assert!(faces.iter().flatten().all(|p| !(p.x > 5.0 + 1e-8 && p.y > 5.0 + 1e-8)));
+    // The source plane is Z = X + 2Y, including newly-created boundary vertices.
+    assert!(faces.iter().flatten().all(|p| (p.z - (p.x + 2.0 * p.y)).abs() < 1e-6));
+}
+
+#[test]
+fn mntboundary_accepts_a_selected_concave_polyline() {
+    let mut s = square_terrain();
+    let handle = s.add_entity(EntityKind::LwPolyline(LwPolyline {
+        vertices: vec![
+            PolyVertex::new(Vec2::new(0.0, 0.0)),
+            PolyVertex::new(Vec2::new(10.0, 0.0)),
+            PolyVertex::new(Vec2::new(10.0, 5.0)),
+            PolyVertex::new(Vec2::new(5.0, 5.0)),
+            PolyVertex::new(Vec2::new(5.0, 10.0)),
+            PolyVertex::new(Vec2::new(0.0, 10.0)),
+        ],
+        closed: true,
+        const_width: 0.0,
+        elevation: 0.0,
+        plinegen: false,
+    })).unwrap();
+    s.set_selection(vec![handle]);
+    let result = s.execute("mntboundary", &json!({})).unwrap();
+    assert_eq!(result["removedTriangles"], 2);
+    let stats = s.execute("mntstats", &json!({})).unwrap();
+    assert!((stats["area2d"].as_f64().unwrap() - 75.0).abs() < 1e-6);
+}
+
+#[test]
+fn mntboundary_rejects_a_degenerate_boundary_without_deleting_terrain() {
+    let mut s = square_terrain();
+    let result = s.execute("mntboundary", &json!({ "boundary": [[0, 0], [1, 1], [2, 2]] }));
+    assert!(result.is_err());
+    assert_eq!(terrain_faces(&s).len(), 2);
+}
