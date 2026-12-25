@@ -16,17 +16,11 @@ fn properties_set_edits_point_and_polyline_vertices() {
             plinegen: false,
         }))
         .unwrap();
-    let p3d_h = s
-        .add_entity(EntityKind::Polyline3d(Polyline3d {
-            points: vec![Vec3::new(0.0, 0.0, 1.0), Vec3::new(5.0, 5.0, 2.0)],
-            closed: false,
-        }))
-        .unwrap();
+    let p3d_h =
+        s.add_entity(EntityKind::Polyline3d(Polyline3d { points: vec![Vec3::new(0.0, 0.0, 1.0), Vec3::new(5.0, 5.0, 2.0)], closed: false })).unwrap();
 
     // Edit Point X/Y/Z
-    let r = s
-        .execute("properties.set", &json!({ "handles": [pt_h.hex()], "positionX": 11.0, "positionY": 22.0, "positionZ": 33.0 }))
-        .unwrap();
+    let r = s.execute("properties.set", &json!({ "handles": [pt_h.hex()], "positionX": 11.0, "positionY": 22.0, "positionZ": 33.0 })).unwrap();
     assert_eq!(r["changed"], 1);
     assert!(r["ignored"].as_array().unwrap().is_empty());
     let EntityKind::Point(pt) = &s.doc().unwrap().entity(pt_h).unwrap().kind else { panic!() };
@@ -44,7 +38,10 @@ fn properties_set_edits_point_and_polyline_vertices() {
 
     // Edit Polyline3d vertex 1 and closed
     let r = s
-        .execute("properties.set", &json!({ "handles": [p3d_h.hex()], "closed": true, "vertexIndex": 1, "vertexX": 7.0, "vertexY": 8.0, "vertexZ": 9.5 }))
+        .execute(
+            "properties.set",
+            &json!({ "handles": [p3d_h.hex()], "closed": true, "vertexIndex": 1, "vertexX": 7.0, "vertexY": 8.0, "vertexZ": 9.5 }),
+        )
         .unwrap();
     assert_eq!(r["changed"], 1);
     assert!(r["ignored"].as_array().unwrap().is_empty());
@@ -101,9 +98,7 @@ fn pointcloud_and_mnt_workflow_end_to_end() {
 fn mnt_builds_from_selected_points_and_polylines() {
     let mut s = Session::new();
     s.settings.pickfirst = true;
-    let point = s
-        .add_entity(EntityKind::Point(DocPoint { p: Vec3::new(0.0, 0.0, 1.0), angle: 0.0 }))
-        .unwrap();
+    let point = s.add_entity(EntityKind::Point(DocPoint { p: Vec3::new(0.0, 0.0, 1.0), angle: 0.0 })).unwrap();
     let lw = s
         .add_entity(EntityKind::LwPolyline(LwPolyline {
             vertices: vec![PolyVertex::new(Vec2::new(10.0, 0.0)), PolyVertex::new(Vec2::new(10.0, 10.0))],
@@ -114,10 +109,7 @@ fn mnt_builds_from_selected_points_and_polylines() {
         }))
         .unwrap();
     let p3d = s
-        .add_entity(EntityKind::Polyline3d(Polyline3d {
-            points: vec![Vec3::new(0.0, 10.0, 3.0), Vec3::new(5.0, 5.0, 4.0)],
-            closed: false,
-        }))
+        .add_entity(EntityKind::Polyline3d(Polyline3d { points: vec![Vec3::new(0.0, 10.0, 3.0), Vec3::new(5.0, 5.0, 4.0)], closed: false }))
         .unwrap();
     s.set_selection(vec![point, lw, p3d]);
 
@@ -136,22 +128,14 @@ fn triangular_and_quadrilateral_face_vertices_remain_editable() {
     let mut s = Session::new();
     let triangular = s
         .add_entity(EntityKind::Face3d(Face3d {
-            corners: [
-                Vec3::new(0.0, 0.0, 0.0),
-                Vec3::new(10.0, 0.0, 0.0),
-                Vec3::new(0.0, 10.0, 10.0),
-                Vec3::new(0.0, 10.0, 10.0),
-            ],
+            corners: [Vec3::new(0.0, 0.0, 0.0), Vec3::new(10.0, 0.0, 0.0), Vec3::new(0.0, 10.0, 10.0), Vec3::new(0.0, 10.0, 10.0)],
             hidden_edges: 0,
         }))
         .unwrap();
     assert_eq!(s.doc().unwrap().entity(triangular).unwrap().kind.grips().len(), 3);
 
     let changed = s
-        .execute(
-            "properties.set",
-            &json!({ "handles": [triangular.hex()], "vertexIndex": 2, "vertexX": 2.0, "vertexY": 3.0, "vertexZ": 4.0 }),
-        )
+        .execute("properties.set", &json!({ "handles": [triangular.hex()], "vertexIndex": 2, "vertexX": 2.0, "vertexY": 3.0, "vertexZ": 4.0 }))
         .unwrap();
     assert_eq!(changed["changed"], 1);
     s.execute("grip.stretch", &json!({ "handle": triangular.hex(), "index": 2, "to": [5.0, 6.0] })).unwrap();
@@ -162,20 +146,12 @@ fn triangular_and_quadrilateral_face_vertices_remain_editable() {
 
     let quadrilateral = s
         .add_entity(EntityKind::Face3d(Face3d {
-            corners: [
-                Vec3::new(0.0, 0.0, 0.0),
-                Vec3::new(10.0, 0.0, 0.0),
-                Vec3::new(10.0, 10.0, 1.0),
-                Vec3::new(0.0, 10.0, 2.0),
-            ],
+            corners: [Vec3::new(0.0, 0.0, 0.0), Vec3::new(10.0, 0.0, 0.0), Vec3::new(10.0, 10.0, 1.0), Vec3::new(0.0, 10.0, 2.0)],
             hidden_edges: 0,
         }))
         .unwrap();
     let changed = s
-        .execute(
-            "properties.set",
-            &json!({ "handles": [quadrilateral.hex()], "vertexIndex": 3, "vertexX": 1.0, "vertexY": 2.0, "vertexZ": 3.0 }),
-        )
+        .execute("properties.set", &json!({ "handles": [quadrilateral.hex()], "vertexIndex": 3, "vertexX": 1.0, "vertexY": 2.0, "vertexZ": 3.0 }))
         .unwrap();
     assert_eq!(changed["changed"], 1);
     let EntityKind::Face3d(face) = &s.doc().unwrap().entity(quadrilateral).unwrap().kind else { panic!() };
@@ -332,10 +308,15 @@ fn square_terrain() -> Session {
 }
 
 fn terrain_faces(s: &Session) -> Vec<[Vec3; 3]> {
-    s.doc().unwrap().model.iter().filter_map(|e| match &e.kind {
-        EntityKind::Face3d(face) => Some([face.corners[0], face.corners[1], face.corners[2]]),
-        _ => None,
-    }).collect()
+    s.doc()
+        .unwrap()
+        .model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            EntityKind::Face3d(face) => Some([face.corners[0], face.corners[1], face.corners[2]]),
+            _ => None,
+        })
+        .collect()
 }
 
 fn triangle_area2d(t: [Vec3; 3]) -> f64 {
@@ -370,20 +351,22 @@ fn mntboundary_clips_a_concave_polygon_and_interpolates_z() {
 #[test]
 fn mntboundary_accepts_a_selected_concave_polyline() {
     let mut s = square_terrain();
-    let handle = s.add_entity(EntityKind::LwPolyline(LwPolyline {
-        vertices: vec![
-            PolyVertex::new(Vec2::new(0.0, 0.0)),
-            PolyVertex::new(Vec2::new(10.0, 0.0)),
-            PolyVertex::new(Vec2::new(10.0, 5.0)),
-            PolyVertex::new(Vec2::new(5.0, 5.0)),
-            PolyVertex::new(Vec2::new(5.0, 10.0)),
-            PolyVertex::new(Vec2::new(0.0, 10.0)),
-        ],
-        closed: true,
-        const_width: 0.0,
-        elevation: 0.0,
-        plinegen: false,
-    })).unwrap();
+    let handle = s
+        .add_entity(EntityKind::LwPolyline(LwPolyline {
+            vertices: vec![
+                PolyVertex::new(Vec2::new(0.0, 0.0)),
+                PolyVertex::new(Vec2::new(10.0, 0.0)),
+                PolyVertex::new(Vec2::new(10.0, 5.0)),
+                PolyVertex::new(Vec2::new(5.0, 5.0)),
+                PolyVertex::new(Vec2::new(5.0, 10.0)),
+                PolyVertex::new(Vec2::new(0.0, 10.0)),
+            ],
+            closed: true,
+            const_width: 0.0,
+            elevation: 0.0,
+            plinegen: false,
+        }))
+        .unwrap();
     s.set_selection(vec![handle]);
     let result = s.execute("mntboundary", &json!({})).unwrap();
     assert_eq!(result["removedTriangles"], 2);

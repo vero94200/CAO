@@ -1119,15 +1119,11 @@ mod tests {
         };
 
         let copied = dispatch(&mut app, vec![Event::Copy]);
-        assert!(copied.platform_output.commands.iter().any(|command| {
-            matches!(command, egui::OutputCommand::CopyText(text) if text == "lin")
-        }));
+        assert!(copied.platform_output.commands.iter().any(|command| { matches!(command, egui::OutputCommand::CopyText(text) if text == "lin") }));
         assert_eq!(app.cmd.buffer, "lin");
 
         let cut = dispatch(&mut app, vec![Event::Cut]);
-        assert!(cut.platform_output.commands.iter().any(|command| {
-            matches!(command, egui::OutputCommand::CopyText(text) if text == "lin")
-        }));
+        assert!(cut.platform_output.commands.iter().any(|command| { matches!(command, egui::OutputCommand::CopyText(text) if text == "lin") }));
         assert!(app.cmd.buffer.is_empty());
 
         dispatch(&mut app, vec![Event::Paste("rectang".into())]);
@@ -1146,10 +1142,8 @@ mod tests {
         app.cmdline("LIST");
         app.cmd.expanded = true;
         use egui_kittest::kittest::Queryable;
-        let mut h = egui_kittest::Harness::builder()
-            .with_context_setup(crate::framework::install_headless)
-            .with_size(vec2(1400.0, 900.0))
-            .build_ui_state(
+        let mut h =
+            egui_kittest::Harness::builder().with_context_setup(crate::framework::install_headless).with_size(vec2(1400.0, 900.0)).build_ui_state(
                 |ui, app: &mut CadApp| {
                     app.logic(ui.ctx());
                     app.ui(ui);
@@ -1157,12 +1151,7 @@ mod tests {
                 app,
             );
         h.run_steps(4);
-        h.get(
-            egui_kittest::kittest::by()
-                .label("Copy History")
-                .role(egui::accesskit::Role::Button),
-        )
-        .click();
+        h.get(egui_kittest::kittest::by().label("Copy History").role(egui::accesskit::Role::Button)).click();
         h.run_steps(1);
         let copied = h
             .output()

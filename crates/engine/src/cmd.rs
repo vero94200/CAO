@@ -198,7 +198,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(edit::specs());
         v.extend(qselect::specs());
         v.extend(selecttools::specs());
-	v.extend(terrain::specs());
+        v.extend(terrain::specs());
         v.extend(pointcloud::specs());
         v.extend(view::specs());
         v.extend(ucs::specs());
