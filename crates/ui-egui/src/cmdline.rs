@@ -53,6 +53,7 @@ pub struct CmdLine {
 /// The most history lines the command line shows above its bar.
 pub const MAX_LINES: usize = 12;
 const LINE_H: f32 = 16.0;
+const HISTORY_COPY_ROW: f32 = 28.0;
 
 /// The Dynamic Input frame for the prompt on screen, or `None` when the value boxes are not live
 /// (Dynamic Input off, no point prompt, a prompt asking for a scale factor, which shows its own
@@ -894,7 +895,7 @@ fn zones(app: &CadApp, canvas: Rect, bar: Rect) -> Zones {
         (n > 0).then(|| Rect::from_min_size(pos2(bar.left(), bar.top() - LINE_H * n as f32 - 4.0), vec2(bar.width(), LINE_H * n as f32 + 2.0)));
     let window = app.cmd.expanded.then(|| {
         // As tall as the log (at least three lines), at most half the drawing area.
-        let full = LINE_H * app.session.log.len().max(3) as f32 + 4.0;
+        let full = LINE_H * app.session.log.len().max(3) as f32 + 4.0 + HISTORY_COPY_ROW;
         let h = full.min((canvas.height() * 0.5).max(3.0 * LINE_H));
         Rect::from_min_size(pos2(bar.left(), bar.top() - h - 4.0), vec2(bar.width(), h + 2.0))
     });
@@ -960,6 +961,11 @@ fn history_window(app: &CadApp, ui: &mut egui::Ui, r: Rect) {
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(egui::Layout::top_down(egui::Align::Min)));
     child.spacing_mut().item_spacing.y = 0.0;
     let log = &app.session.log;
+    let copy = child.add_enabled(!log.is_empty(), egui::Button::new(crate::tl!("Copy History")));
+    if copy.clicked() {
+        child.ctx().copy_text(log.join("\n"));
+    }
+    child.add_space(4.0);
     egui::ScrollArea::vertical().id_salt("cmd_history").stick_to_bottom(true).auto_shrink([false, false]).show_rows(
         &mut child,
         LINE_H,
@@ -1127,6 +1133,50 @@ mod tests {
         dispatch(&mut app, vec![Event::Paste("rectang".into())]);
         assert_eq!(app.cmd.buffer, "rectang");
         assert!(app.session.clipboard.is_empty());
+    }
+
+    #[test]
+    fn command_line_history_copy_includes_list_output() {
+        let mut app = CadApp::new(Session::new(), crate::Services::default());
+        app.start("ui.sample");
+        app.cmdline("LINE 0,0 10,0");
+        app.cmdline("");
+        let handle = app.session.doc().unwrap().model.iter().last().unwrap().handle;
+        app.session.set_selection(vec![handle]);
+        app.cmdline("LIST");
+        app.cmd.expanded = true;
+        use egui_kittest::kittest::Queryable;
+        let mut h = egui_kittest::Harness::builder()
+            .with_context_setup(crate::framework::install_headless)
+            .with_size(vec2(1400.0, 900.0))
+            .build_ui_state(
+                |ui, app: &mut CadApp| {
+                    app.logic(ui.ctx());
+                    app.ui(ui);
+                },
+                app,
+            );
+        h.run_steps(4);
+        h.get(
+            egui_kittest::kittest::by()
+                .label("Copy History")
+                .role(egui::accesskit::Role::Button),
+        )
+        .click();
+        h.run_steps(1);
+        let copied = h
+            .output()
+            .platform_output
+            .commands
+            .iter()
+            .find_map(|command| match command {
+                egui::OutputCommand::CopyText(text) => Some(text.clone()),
+                _ => None,
+            })
+            .expect("the command history should be copied");
+        assert!(copied.contains("LINE"));
+        assert!(copied.contains("Handle ="));
+        assert!(copied.contains('\n'));
     }
 
     #[test]
