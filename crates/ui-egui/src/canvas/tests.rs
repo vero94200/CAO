@@ -2,6 +2,22 @@ use super::cursor::{crosshair_at, tooltip_angle};
 use super::*;
 use cadcraft_render::DPrim;
 
+#[test]
+fn vertex_pan_brings_an_offscreen_point_inside_without_moving_a_visible_one() {
+    let rect = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0));
+    let xf = Xf { rect, center: Vec2::ZERO, scale: 1.0, twist: 0.0 };
+    assert_eq!(vertex_center(&xf, Vec2::new(10.0, 10.0)), None);
+    for twisted in [0.0, 0.4] {
+        let xf = Xf { twist: twisted, ..xf };
+        let point = Vec2::new(1000.0, -500.0);
+        let center = vertex_center(&xf, point).expect("the offscreen vertex needs a pan");
+        let moved = Xf { center, ..xf };
+        assert!(rect.shrink(23.0).contains(moved.to_screen(point)), "twist {twisted}: {}", moved.to_screen(point));
+        assert_eq!(moved.scale, xf.scale);
+        assert_eq!(moved.twist, xf.twist);
+    }
+}
+
 /// Tracking tooltips give angles in the current UCS: a path along a UCS turned 30° reads 0°,
 /// one along World X reads 330°, and the World UCS reads world angles.
 #[test]

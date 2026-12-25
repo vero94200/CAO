@@ -103,6 +103,14 @@ fn same_content(a: &ListKey, b: &ListKey) -> bool {
     (a.0, a.1, a.4, a.5, a.6, a.7) == (b.0, b.1, b.4, b.5, b.6, b.7)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct PropertyVertex {
+    pub drawing: u64,
+    pub handle: Handle,
+    pub index: usize,
+    pub point: Vec2,
+}
+
 #[derive(Default)]
 pub struct CanvasState {
     pub list: Option<DisplayList>,
@@ -158,6 +166,9 @@ pub struct CanvasState {
     pub mesh_ms: f64,
     pub rect: Option<Rect>,
     pub xf: Option<Xf>,
+    pedit_vertex: Option<Vec2>,
+    properties_vertex: Option<PropertyVertex>,
+    quick_properties_vertex: Option<PropertyVertex>,
     pub hover: Option<Handle>,
     pub snap: Option<SnapHit>,
     /// Effective cursor point after snaps/ortho/polar.
@@ -288,6 +299,75 @@ impl CanvasState {
         self.key = key;
         self.window = window;
         self.build_ms = built.build_ms;
+    }
+}
+
+fn vertex_center(xf: &Xf, point: Vec2) -> Option<Vec2> {
+    if !point.is_finite() {
+        return None;
+    }
+    let margin = 24.0f32.min(xf.rect.width() / 4.0).min(xf.rect.height() / 4.0);
+    let visible = xf.rect.shrink(margin);
+    let screen = xf.to_screen(point);
+    if !screen.x.is_finite() || !screen.y.is_finite() {
+        return Some(point);
+    }
+    let mut delta = vec2(0.0, 0.0);
+    if screen.x < visible.left() {
+        delta.x = visible.left() - screen.x;
+    } else if screen.x > visible.right() {
+        delta.x = visible.right() - screen.x;
+    }
+    if screen.y < visible.top() {
+        delta.y = visible.top() - screen.y;
+    } else if screen.y > visible.bottom() {
+        delta.y = visible.bottom() - screen.y;
+    }
+    (delta != egui::Vec2::ZERO).then(|| xf.center - xf.screen_delta_to_world(delta))
+}
+
+fn pan_vertex_into_view(app: &mut CadApp, point: Vec2) {
+    let (width, height) = app.session.viewport_px;
+    let rect = app.canvas.rect.unwrap_or_else(|| Rect::from_min_size(Pos2::ZERO, vec2(width as f32, height as f32)));
+    let Ok(st) = app.session.state() else { return };
+    let view = st.view();
+    let xf = Xf { rect, center: view.center, scale: f64::from(rect.height()) / view.height.max(1e-12), twist: view.twist };
+    let Some(center) = vertex_center(&xf, point) else { return };
+    if let Ok(st) = app.session.state_mut() {
+        st.set_view_quiet(cadcraft_engine::View { center, ..view });
+    }
+}
+
+pub(crate) fn update_property_vertex(app: &mut CadApp, quick: bool, vertex: Option<PropertyVertex>) {
+    let changed = if quick { app.canvas.quick_properties_vertex != vertex } else { app.canvas.properties_vertex != vertex };
+    if !changed {
+        return;
+    }
+    if quick {
+        app.canvas.quick_properties_vertex = vertex;
+    } else {
+        app.canvas.properties_vertex = vertex;
+    }
+    if let Some(vertex) = vertex
+        && app.canvas.pedit_vertex.is_none()
+    {
+        pan_vertex_into_view(app, vertex.point);
+    }
+}
+
+fn focus_pedit_vertex(app: &mut CadApp) {
+    let vertex = app
+        .session
+        .running
+        .as_ref()
+        .filter(|running| running.id == "pedit")
+        .and_then(|running| running.machine.vertex_markers(&app.session).first().map(|marker| marker.0));
+    if app.canvas.pedit_vertex == vertex {
+        return;
+    }
+    app.canvas.pedit_vertex = vertex;
+    if let Some(point) = vertex {
+        pan_vertex_into_view(app, point);
     }
 }
 
@@ -1065,6 +1145,7 @@ pub fn show(app: &mut CadApp, ui: &mut egui::Ui) {
         app.canvas.zoom_pending = false;
         let _ = app.session.fit_on_first_frame();
     }
+    focus_pedit_vertex(app);
     let Ok(st) = app.session.state() else { return };
     let view = st.view();
     let scale = f64::from(rect.height()) / view.height.max(1e-12);

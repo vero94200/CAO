@@ -3,9 +3,9 @@
 use cadcraft_doc::{Face3d, Point as DocPoint, Polyline3d};
 use cadcraft_engine::Session;
 use cadcraft_engine::doc::EntityKind;
-use cadcraft_geom::Vec3;
-use cadcraft_ui_egui::{CadApp, Services};
-use egui::{Key, vec2};
+use cadcraft_geom::{Vec2, Vec3};
+use cadcraft_ui_egui::{CadApp, Services, canvas::Xf};
+use egui::{Key, Pos2, Rect, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{Queryable, by};
 use serde_json::json;
@@ -33,6 +33,14 @@ fn type_into(h: &mut Harness<'static, CadApp>, shown: &str, text: &str) {
     h.run_steps(2);
     h.key_press(Key::Enter);
     h.run_steps(3);
+}
+
+fn assert_visible(app: &CadApp, point: Vec2) {
+    let rect = app.canvas.rect.unwrap_or_else(|| Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0)));
+    let view = app.session.state().unwrap().view();
+    let xf = Xf { rect, center: view.center, scale: f64::from(rect.height()) / view.height, twist: view.twist };
+    let screen = xf.to_screen(point);
+    assert!(rect.shrink(20.0).contains(screen), "vertex {point:?} is offscreen at {screen:?} in {rect:?}");
 }
 
 #[test]
@@ -78,6 +86,8 @@ fn text_typed_in_one_drawing_never_reaches_another() {
 #[test]
 fn quick_properties_edits_3d_points_polylines_and_faces() {
     let mut app = CadApp::new(Session::default(), Services::default());
+    app.canvas.rect = Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0)));
+    app.session.viewport_px = (800.0, 600.0);
     app.run("qpmode", json!({ "on": true })).unwrap();
     let point = app
         .session
@@ -121,11 +131,15 @@ fn quick_properties_edits_3d_points_polylines_and_faces() {
     };
     assert_eq!(p.p, Vec3::new(11.0, 2.0, 3.0));
 
+    h.state_mut().run("view.set", json!({ "center": [5, 6], "height": 0.1 })).unwrap();
     h.state_mut().run("select", json!({ "handles": [polyline.hex()] })).unwrap();
     h.run_steps(3);
+    assert_visible(h.state(), Vec2::new(1.0, 2.0));
     h.get(by().label(">").role(egui::accesskit::Role::Button)).click();
     h.run_steps(2);
+    assert_visible(h.state(), Vec2::new(5.0, 6.0));
     type_into(&mut h, "5.0000", "8");
+    assert_visible(h.state(), Vec2::new(8.0, 6.0));
     let EntityKind::Polyline3d(p) = &h.state().session.doc().unwrap().entity(polyline).unwrap().kind else {
         panic!()
     };
