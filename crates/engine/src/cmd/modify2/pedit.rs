@@ -572,6 +572,16 @@ impl PeditM {
 }
 
 impl Interactive for PeditM {
+    fn vertex_markers(&self, s: &Session) -> Vec<(Vec2, bool)> {
+        if !matches!(
+            self.phase,
+            PPhase::Vertex | PPhase::VMove | PPhase::VInsert | PPhase::VWidthStart | PPhase::VWidthEnd | PPhase::VMark | PPhase::VTangent
+        ) {
+            return Vec::new();
+        }
+        self.poly(s).and_then(|p| p.vertices.get(self.vertex).map(|v| (v.p, true))).into_iter().collect()
+    }
+
     fn name(&self) -> &'static str {
         "PEDIT"
     }

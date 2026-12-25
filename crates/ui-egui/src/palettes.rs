@@ -1015,7 +1015,42 @@ pub(crate) fn properties_section(app: &mut CadApp, ui: &mut egui::Ui) {
     // drawing (and the block the Block Editor has open in it) in every id, text typed into one
     // drawing's field never reaches another's.
     let drawing = app.session.state().ok().map(|st| (st.uid, st.block_edit.as_ref().map(|be| be.name.clone())));
-    ui.push_id(drawing, |ui| drawing_properties(app, ui));
+    ui.push_id(drawing, |ui| {
+        drawing_properties(app, ui);
+        let vertex = selected_property_vertex(app, ui);
+        crate::canvas::update_property_vertex(app, false, vertex);
+    });
+}
+
+fn selected_property_vertex(app: &CadApp, ui: &egui::Ui) -> Option<crate::canvas::PropertyVertex> {
+    let st = app.session.state().ok()?;
+    let selection = app.session.selection();
+    let entity = selection.first().and_then(|h| st.doc.entity(*h))?;
+    let ids = selection.iter().map(|h| h.hex()).collect::<Vec<_>>();
+    current_property_vertex(ui, st.uid, entity, &ids)
+}
+
+fn current_property_vertex(ui: &egui::Ui, drawing: u64, e: &cadcraft_doc::Entity, ids: &[String]) -> Option<crate::canvas::PropertyVertex> {
+    let (index, point) = match &e.kind {
+        EntityKind::LwPolyline(pl) => {
+            let id = ui.scope_id().with(("lwvtx_idx", ids));
+            let index = ui.data(|m| m.get_temp::<usize>(id)).unwrap_or(0).min(pl.vertices.len().checked_sub(1)?);
+            (index, pl.vertices[index].p)
+        }
+        EntityKind::Polyline3d(pl) => {
+            let id = ui.scope_id().with(("p3dvtx_idx", ids));
+            let index = ui.data(|m| m.get_temp::<usize>(id)).unwrap_or(0).min(pl.points.len().checked_sub(1)?);
+            (index, pl.points[index].xy())
+        }
+        EntityKind::Face3d(f) => {
+            let count = if f.corners[2] == f.corners[3] { 3 } else { 4 };
+            let id = ui.scope_id().with(("f3dvtx_idx", ids));
+            let index = ui.data(|m| m.get_temp::<usize>(id)).unwrap_or(0).min(count - 1);
+            (index, f.corners[index].xy())
+        }
+        _ => return None,
+    };
+    Some(crate::canvas::PropertyVertex { drawing, handle: e.handle, index, point })
 }
 
 fn drawing_properties(app: &mut CadApp, ui: &mut egui::Ui) {

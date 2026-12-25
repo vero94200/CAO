@@ -57,6 +57,20 @@ fn has_corner(sp: &Spline) -> bool {
 // ---------------- PEDIT ----------------
 
 #[test]
+fn edit_vertex_marks_only_the_current_vertex() {
+    let mut s = Session::new();
+    pline(&mut s, json!([[0, 0], [10, 0], [20, 0]]), false);
+    s.cmdline("pedit 5,0 e").unwrap();
+    let markers = s.running.as_ref().unwrap().machine.vertex_markers(&s);
+    assert_eq!(markers, [(Vec2::ZERO, true)]);
+    s.cmdline("n").unwrap();
+    let markers = s.running.as_ref().unwrap().machine.vertex_markers(&s);
+    assert_eq!(markers, [(Vec2::new(10.0, 0.0), true)]);
+    s.cmdline("x").unwrap();
+    assert!(s.running.as_ref().unwrap().machine.vertex_markers(&s).is_empty());
+}
+
+#[test]
 fn edit_vertex_break_splits_an_open_polyline_and_undo_joins_it() {
     let mut s = Session::new();
     pline(&mut s, json!([[0, 0], [10, 0], [10, 10], [0, 10]]), false);
