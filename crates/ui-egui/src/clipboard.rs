@@ -48,7 +48,9 @@ pub enum ShortcutAction {
     /// A picture on the system clipboard (a screenshot), as PNG file contents.
     PasteImage(Vec<u8>),
     /// Copy or cut the command-line buffer instead of the drawing selection.
-    CommandLineCopy { cut: bool },
+    CommandLineCopy {
+        cut: bool,
+    },
     /// Insert plain, single-line text into the command-line buffer.
     CommandLinePaste(String),
 }
@@ -120,12 +122,7 @@ pub fn shortcut_actions(app: &mut CadApp, ctx: &egui::Context, fired: Vec<egui::
                 }
                 // Plain single-line text belongs to the command-line editor. DXF, tables,
                 // pictures and an explicitly held paste keep their existing behavior.
-                if !shift
-                    && held.is_none()
-                    && !app.paste.holding()
-                    && !app.paste.running
-                    && crate::cmdline::CmdLine::can_paste_clipboard(&text)
-                {
+                if !shift && held.is_none() && !app.paste.holding() && !app.paste.running && crate::cmdline::CmdLine::can_paste_clipboard(&text) {
                     out.push(ShortcutAction::CommandLinePaste(text));
                     continue;
                 }

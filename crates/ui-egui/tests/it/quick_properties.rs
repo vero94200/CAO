@@ -79,46 +79,30 @@ fn text_typed_in_one_drawing_never_reaches_another() {
 fn quick_properties_edits_3d_points_polylines_and_faces() {
     let mut app = CadApp::new(Session::default(), Services::default());
     app.run("qpmode", json!({ "on": true })).unwrap();
-    let point = app
-        .session
-        .add_entity(EntityKind::Point(DocPoint { p: Vec3::new(1.0, 2.0, 3.0), angle: 0.0 }))
-        .unwrap();
+    let point = app.session.add_entity(EntityKind::Point(DocPoint { p: Vec3::new(1.0, 2.0, 3.0), angle: 0.0 })).unwrap();
     let polyline = app
         .session
-        .add_entity(EntityKind::Polyline3d(Polyline3d {
-            points: vec![Vec3::new(1.0, 2.0, 3.0), Vec3::new(5.0, 6.0, 7.0)],
-            closed: false,
-        }))
+        .add_entity(EntityKind::Polyline3d(Polyline3d { points: vec![Vec3::new(1.0, 2.0, 3.0), Vec3::new(5.0, 6.0, 7.0)], closed: false }))
         .unwrap();
     let face = app
         .session
         .add_entity(EntityKind::Face3d(Face3d {
-            corners: [
-                Vec3::new(0.0, 0.0, 1.0),
-                Vec3::new(10.0, 0.0, 2.0),
-                Vec3::new(10.0, 10.0, 3.0),
-                Vec3::new(0.0, 10.0, 4.0),
-            ],
+            corners: [Vec3::new(0.0, 0.0, 1.0), Vec3::new(10.0, 0.0, 2.0), Vec3::new(10.0, 10.0, 3.0), Vec3::new(0.0, 10.0, 4.0)],
             hidden_edges: 0,
         }))
         .unwrap();
     app.run("select", json!({ "handles": [point.hex()] })).unwrap();
-    let mut h = Harness::builder()
-        .with_size(vec2(1200.0, 900.0))
-        .with_accessibility_check(false)
-        .build_ui_state(
-            |ui, app: &mut CadApp| {
-                app.logic(ui.ctx());
-                cadcraft_ui_egui::quick::quick_properties(app, ui.ctx());
-            },
-            app,
-        );
+    let mut h = Harness::builder().with_size(vec2(1200.0, 900.0)).with_accessibility_check(false).build_ui_state(
+        |ui, app: &mut CadApp| {
+            app.logic(ui.ctx());
+            cadcraft_ui_egui::quick::quick_properties(app, ui.ctx());
+        },
+        app,
+    );
     h.run_steps(4);
 
     type_into(&mut h, "1.0000", "11");
-    let EntityKind::Point(p) = &h.state().session.doc().unwrap().entity(point).unwrap().kind else {
-        panic!()
-    };
+    let EntityKind::Point(p) = &h.state().session.doc().unwrap().entity(point).unwrap().kind else { panic!() };
     assert_eq!(p.p, Vec3::new(11.0, 2.0, 3.0));
 
     h.state_mut().run("select", json!({ "handles": [polyline.hex()] })).unwrap();
@@ -126,18 +110,14 @@ fn quick_properties_edits_3d_points_polylines_and_faces() {
     h.get(by().label(">").role(egui::accesskit::Role::Button)).click();
     h.run_steps(2);
     type_into(&mut h, "5.0000", "8");
-    let EntityKind::Polyline3d(p) = &h.state().session.doc().unwrap().entity(polyline).unwrap().kind else {
-        panic!()
-    };
+    let EntityKind::Polyline3d(p) = &h.state().session.doc().unwrap().entity(polyline).unwrap().kind else { panic!() };
     assert_eq!(p.points[0], Vec3::new(1.0, 2.0, 3.0));
     assert_eq!(p.points[1], Vec3::new(8.0, 6.0, 7.0));
 
     h.state_mut().run("select", json!({ "handles": [face.hex()] })).unwrap();
     h.run_steps(3);
     type_into(&mut h, "1.0000", "5");
-    let EntityKind::Face3d(f) = &h.state().session.doc().unwrap().entity(face).unwrap().kind else {
-        panic!()
-    };
+    let EntityKind::Face3d(f) = &h.state().session.doc().unwrap().entity(face).unwrap().kind else { panic!() };
     assert_eq!(f.corners[0], Vec3::new(0.0, 0.0, 5.0));
     assert_eq!(f.corners[3], Vec3::new(0.0, 10.0, 4.0));
 }

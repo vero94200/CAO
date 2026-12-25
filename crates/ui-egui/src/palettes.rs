@@ -1180,169 +1180,169 @@ fn drawing_properties(app: &mut CadApp, ui: &mut egui::Ui) {
         return;
     }
     fn vertex_selector(ui: &mut egui::Ui, id: egui::Id, count: usize) -> usize {
-    let mut idx = ui.data(|m| m.get_temp::<usize>(id)).unwrap_or(0).min(count.saturating_sub(1));
-    prop_row(ui, "Current vertex", |ui| {
-        ui.horizontal(|ui| {
-            if ui.small_button("<").clicked() {
-                idx = idx.saturating_sub(1);
-            }
-            ui.label(format!("{} / {}", idx + 1, count));
-            if ui.small_button(">").clicked() && idx + 1 < count {
-                idx += 1;
+        let mut idx = ui.data(|m| m.get_temp::<usize>(id)).unwrap_or(0).min(count.saturating_sub(1));
+        prop_row(ui, "Current vertex", |ui| {
+            ui.horizontal(|ui| {
+                if ui.small_button("<").clicked() {
+                    idx = idx.saturating_sub(1);
+                }
+                ui.label(format!("{} / {}", idx + 1, count));
+                if ui.small_button(">").clicked() && idx + 1 < count {
+                    idx += 1;
+                }
+            });
+        });
+        ui.data_mut(|m| m.insert_temp(id, idx));
+        idx
+    }
+
+    fn polyline3d_length(pl: &cadcraft_doc::Polyline3d) -> f64 {
+        if pl.points.len() < 2 {
+            return 0.0;
+        }
+        let mut total: f64 = pl.points.windows(2).map(|w| (w[1] - w[0]).len()).sum();
+        if pl.closed
+            && pl.points.len() > 2
+            && let (Some(first), Some(last)) = (pl.points.first(), pl.points.last())
+        {
+            total += (*first - *last).len();
+        }
+        total
+    }
+
+    fn lwpolyline_geometry_rows(
+        ui: &mut egui::Ui,
+        pl: &cadcraft_doc::LwPolyline,
+        ids: &[String],
+        len: &dyn Fn(f64) -> String,
+        real: &dyn Fn(f64) -> String,
+        set: &mut Option<Value>,
+        bad: &mut Option<String>,
+    ) {
+        prop_row(ui, "Global width", |ui| {
+            if let Some(w) = number(edit_field(ui, ui.scope_id().with(("width", ids)), len(pl.const_width)), bad) {
+                *set = Some(json!({ "handles": ids, "width": w }));
             }
         });
-    });
-    ui.data_mut(|m| m.insert_temp(id, idx));
-    idx
-}
-
-fn polyline3d_length(pl: &cadcraft_doc::Polyline3d) -> f64 {
-    if pl.points.len() < 2 {
-        return 0.0;
-    }
-    let mut total: f64 = pl.points.windows(2).map(|w| (w[1] - w[0]).len()).sum();
-    if pl.closed
-        && pl.points.len() > 2
-        && let (Some(first), Some(last)) = (pl.points.first(), pl.points.last())
-    {
-        total += (*first - *last).len();
-    }
-    total
-}
-
-fn lwpolyline_geometry_rows(
-    ui: &mut egui::Ui,
-    pl: &cadcraft_doc::LwPolyline,
-    ids: &[String],
-    len: &dyn Fn(f64) -> String,
-    real: &dyn Fn(f64) -> String,
-    set: &mut Option<Value>,
-    bad: &mut Option<String>,
-) {
-    prop_row(ui, "Global width", |ui| {
-        if let Some(w) = number(edit_field(ui, ui.scope_id().with(("width", ids)), len(pl.const_width)), bad) {
-            *set = Some(json!({ "handles": ids, "width": w }));
+        prop_row(ui, "Elevation", |ui| {
+            if let Some(z) = number(edit_field(ui, ui.scope_id().with(("elevation", ids)), len(pl.elevation)), bad) {
+                *set = Some(json!({ "handles": ids, "elevation": z }));
+            }
+        });
+        if !pl.vertices.is_empty() {
+            let idx = vertex_selector(ui, ui.scope_id().with(("lwvtx_idx", ids)), pl.vertices.len());
+            let v = &pl.vertices[idx];
+            prop_row(ui, "Vertex X", |ui| {
+                if let Some(x) = number(edit_field(ui, ui.scope_id().with(("lwvx", ids, idx)), len(v.p.x)), bad) {
+                    *set = Some(json!({ "handles": ids, "vertexIndex": idx, "vertexX": x }));
+                }
+            });
+            prop_row(ui, "Vertex Y", |ui| {
+                if let Some(y) = number(edit_field(ui, ui.scope_id().with(("lwvy", ids, idx)), len(v.p.y)), bad) {
+                    *set = Some(json!({ "handles": ids, "vertexIndex": idx, "vertexY": y }));
+                }
+            });
+            prop_row(ui, "Bulge", |ui| {
+                if let Some(b) = number(edit_field(ui, ui.scope_id().with(("lwvb", ids, idx)), real(v.bulge)), bad) {
+                    *set = Some(json!({ "handles": ids, "vertexIndex": idx, "bulge": b }));
+                }
+            });
         }
-    });
-    prop_row(ui, "Elevation", |ui| {
-        if let Some(z) = number(edit_field(ui, ui.scope_id().with(("elevation", ids)), len(pl.elevation)), bad) {
-            *set = Some(json!({ "handles": ids, "elevation": z }));
+        let g = cadcraft_geom::Polyline { vertices: pl.vertices.clone(), closed: pl.closed };
+        prop_row(ui, "Length", |ui| read_only(ui, &len(g.len())));
+        if pl.closed {
+            prop_row(ui, "Area", |ui| read_only(ui, &format!("{:.4}", g.area().abs())));
         }
-    });
-    if !pl.vertices.is_empty() {
-        let idx = vertex_selector(ui, ui.scope_id().with(("lwvtx_idx", ids)), pl.vertices.len());
-        let v = &pl.vertices[idx];
+        prop_row(ui, "Closed", |ui| {
+            let mut c = pl.closed;
+            let label = if c { "Yes" } else { "No" };
+            if ui.checkbox(&mut c, crate::i18n::t(label)).changed() {
+                *set = Some(json!({ "handles": ids, "closed": c }));
+            }
+        });
+    }
+
+    fn polyline3d_geometry_rows(
+        ui: &mut egui::Ui,
+        pl: &cadcraft_doc::Polyline3d,
+        ids: &[String],
+        len: &dyn Fn(f64) -> String,
+        set: &mut Option<Value>,
+        bad: &mut Option<String>,
+    ) {
+        if !pl.points.is_empty() {
+            let idx = vertex_selector(ui, ui.scope_id().with(("p3dvtx_idx", ids)), pl.points.len());
+            let p = pl.points[idx];
+            prop_row(ui, "Vertex X", |ui| {
+                if let Some(x) = number(edit_field(ui, ui.scope_id().with(("p3dvx", ids, idx)), len(p.x)), bad) {
+                    *set = Some(json!({ "handles": ids, "vertexIndex": idx, "vertexX": x }));
+                }
+            });
+            prop_row(ui, "Vertex Y", |ui| {
+                if let Some(y) = number(edit_field(ui, ui.scope_id().with(("p3dvy", ids, idx)), len(p.y)), bad) {
+                    *set = Some(json!({ "handles": ids, "vertexIndex": idx, "vertexY": y }));
+                }
+            });
+            prop_row(ui, "Vertex Z", |ui| {
+                if let Some(z) = number(edit_field(ui, ui.scope_id().with(("p3dvz", ids, idx)), len(p.z)), bad) {
+                    *set = Some(json!({ "handles": ids, "vertexIndex": idx, "vertexZ": z }));
+                }
+            });
+        }
+        prop_row(ui, "Length", |ui| read_only(ui, &len(polyline3d_length(pl))));
+        prop_row(ui, "Closed", |ui| {
+            let mut c = pl.closed;
+            let label = if c { "Yes" } else { "No" };
+            if ui.checkbox(&mut c, crate::i18n::t(label)).changed() {
+                *set = Some(json!({ "handles": ids, "closed": c }));
+            }
+        });
+    }
+
+    fn face3d_area(f: &cadcraft_doc::Face3d) -> f64 {
+        let tri_area = |a: cadcraft_geom::Vec3, b: cadcraft_geom::Vec3, c: cadcraft_geom::Vec3| {
+            let u = b - a;
+            let v = c - a;
+            let cross = cadcraft_geom::Vec3::new(u.y * v.z - u.z * v.y, u.z * v.x - u.x * v.z, u.x * v.y - u.y * v.x);
+            0.5 * cross.len()
+        };
+        let mut area = tri_area(f.corners[0], f.corners[1], f.corners[2]);
+        if f.corners[2] != f.corners[3] {
+            area += tri_area(f.corners[0], f.corners[2], f.corners[3]);
+        }
+        area
+    }
+
+    fn face3d_geometry_rows(
+        ui: &mut egui::Ui,
+        f: &cadcraft_doc::Face3d,
+        ids: &[String],
+        len: &dyn Fn(f64) -> String,
+        set: &mut Option<Value>,
+        bad: &mut Option<String>,
+    ) {
+        let count = if f.corners[2] == f.corners[3] { 3 } else { 4 };
+        let idx = vertex_selector(ui, ui.scope_id().with(("f3dvtx_idx", ids)), count);
+        let p = f.corners[idx];
         prop_row(ui, "Vertex X", |ui| {
-            if let Some(x) = number(edit_field(ui, ui.scope_id().with(("lwvx", ids, idx)), len(v.p.x)), bad) {
+            if let Some(x) = number(edit_field(ui, ui.scope_id().with(("f3dvx", ids, idx)), len(p.x)), bad) {
                 *set = Some(json!({ "handles": ids, "vertexIndex": idx, "vertexX": x }));
             }
         });
         prop_row(ui, "Vertex Y", |ui| {
-            if let Some(y) = number(edit_field(ui, ui.scope_id().with(("lwvy", ids, idx)), len(v.p.y)), bad) {
-                *set = Some(json!({ "handles": ids, "vertexIndex": idx, "vertexY": y }));
-            }
-        });
-        prop_row(ui, "Bulge", |ui| {
-            if let Some(b) = number(edit_field(ui, ui.scope_id().with(("lwvb", ids, idx)), real(v.bulge)), bad) {
-                *set = Some(json!({ "handles": ids, "vertexIndex": idx, "bulge": b }));
-            }
-        });
-    }
-    let g = cadcraft_geom::Polyline { vertices: pl.vertices.clone(), closed: pl.closed };
-    prop_row(ui, "Length", |ui| read_only(ui, &len(g.len())));
-    if pl.closed {
-        prop_row(ui, "Area", |ui| read_only(ui, &format!("{:.4}", g.area().abs())));
-    }
-    prop_row(ui, "Closed", |ui| {
-        let mut c = pl.closed;
-        let label = if c { "Yes" } else { "No" };
-        if ui.checkbox(&mut c, crate::i18n::t(label)).changed() {
-            *set = Some(json!({ "handles": ids, "closed": c }));
-        }
-    });
-}
-
-fn polyline3d_geometry_rows(
-    ui: &mut egui::Ui,
-    pl: &cadcraft_doc::Polyline3d,
-    ids: &[String],
-    len: &dyn Fn(f64) -> String,
-    set: &mut Option<Value>,
-    bad: &mut Option<String>,
-) {
-    if !pl.points.is_empty() {
-        let idx = vertex_selector(ui, ui.scope_id().with(("p3dvtx_idx", ids)), pl.points.len());
-        let p = pl.points[idx];
-        prop_row(ui, "Vertex X", |ui| {
-            if let Some(x) = number(edit_field(ui, ui.scope_id().with(("p3dvx", ids, idx)), len(p.x)), bad) {
-                *set = Some(json!({ "handles": ids, "vertexIndex": idx, "vertexX": x }));
-            }
-        });
-        prop_row(ui, "Vertex Y", |ui| {
-            if let Some(y) = number(edit_field(ui, ui.scope_id().with(("p3dvy", ids, idx)), len(p.y)), bad) {
+            if let Some(y) = number(edit_field(ui, ui.scope_id().with(("f3dvy", ids, idx)), len(p.y)), bad) {
                 *set = Some(json!({ "handles": ids, "vertexIndex": idx, "vertexY": y }));
             }
         });
         prop_row(ui, "Vertex Z", |ui| {
-            if let Some(z) = number(edit_field(ui, ui.scope_id().with(("p3dvz", ids, idx)), len(p.z)), bad) {
+            if let Some(z) = number(edit_field(ui, ui.scope_id().with(("f3dvz", ids, idx)), len(p.z)), bad) {
                 *set = Some(json!({ "handles": ids, "vertexIndex": idx, "vertexZ": z }));
             }
         });
+        prop_row(ui, "Area", |ui| read_only(ui, &format!("{:.4}", face3d_area(f))));
     }
-    prop_row(ui, "Length", |ui| read_only(ui, &len(polyline3d_length(pl))));
-    prop_row(ui, "Closed", |ui| {
-        let mut c = pl.closed;
-        let label = if c { "Yes" } else { "No" };
-        if ui.checkbox(&mut c, crate::i18n::t(label)).changed() {
-            *set = Some(json!({ "handles": ids, "closed": c }));
-        }
-    });
-}
 
-fn face3d_area(f: &cadcraft_doc::Face3d) -> f64 {
-    let tri_area = |a: cadcraft_geom::Vec3, b: cadcraft_geom::Vec3, c: cadcraft_geom::Vec3| {
-        let u = b - a;
-        let v = c - a;
-        let cross = cadcraft_geom::Vec3::new(u.y * v.z - u.z * v.y, u.z * v.x - u.x * v.z, u.x * v.y - u.y * v.x);
-        0.5 * cross.len()
-    };
-    let mut area = tri_area(f.corners[0], f.corners[1], f.corners[2]);
-    if f.corners[2] != f.corners[3] {
-        area += tri_area(f.corners[0], f.corners[2], f.corners[3]);
-    }
-    area
-}
-
-fn face3d_geometry_rows(
-    ui: &mut egui::Ui,
-    f: &cadcraft_doc::Face3d,
-    ids: &[String],
-    len: &dyn Fn(f64) -> String,
-    set: &mut Option<Value>,
-    bad: &mut Option<String>,
-) {
-    let count = if f.corners[2] == f.corners[3] { 3 } else { 4 };
-    let idx = vertex_selector(ui, ui.scope_id().with(("f3dvtx_idx", ids)), count);
-    let p = f.corners[idx];
-    prop_row(ui, "Vertex X", |ui| {
-        if let Some(x) = number(edit_field(ui, ui.scope_id().with(("f3dvx", ids, idx)), len(p.x)), bad) {
-            *set = Some(json!({ "handles": ids, "vertexIndex": idx, "vertexX": x }));
-        }
-    });
-    prop_row(ui, "Vertex Y", |ui| {
-        if let Some(y) = number(edit_field(ui, ui.scope_id().with(("f3dvy", ids, idx)), len(p.y)), bad) {
-            *set = Some(json!({ "handles": ids, "vertexIndex": idx, "vertexY": y }));
-        }
-    });
-    prop_row(ui, "Vertex Z", |ui| {
-        if let Some(z) = number(edit_field(ui, ui.scope_id().with(("f3dvz", ids, idx)), len(p.z)), bad) {
-            *set = Some(json!({ "handles": ids, "vertexIndex": idx, "vertexZ": z }));
-        }
-    });
-    prop_row(ui, "Area", |ui| read_only(ui, &format!("{:.4}", face3d_area(f))));
-}
-
-// Selected objects: common + geometry for a single object.
+    // Selected objects: common + geometry for a single object.
     let first = sel.first().and_then(|h| d.entity(*h)).map(|e| (**e).clone());
     let Some(e) = first else { return };
     // What the palette works out from the selection is kept while the drawing and the selection

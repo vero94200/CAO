@@ -5,9 +5,9 @@ use cadcraft_geom::{Vec2, Vec3};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
+use super::machines::{SelOutcome, SelectPhase};
 use super::{CommandSpec, Interactive, always, bad, has_doc};
-use super::machines::{SelectPhase, SelOutcome};
-use crate::{Accept, Input, Prompt, Step, Result, Session};
+use crate::{Accept, Input, Prompt, Result, Session, Step};
 
 const MAX_POINTS: usize = 5_000;
 
@@ -74,7 +74,9 @@ struct MntSelect {
 }
 
 impl Interactive for MntSelect {
-    fn name(&self) -> &'static str { "MNT" }
+    fn name(&self) -> &'static str {
+        "MNT"
+    }
 
     fn begin(&mut self, s: &mut Session) -> Result<Step> {
         self.sel = SelectPhase::begin(s);
@@ -91,7 +93,9 @@ impl Interactive for MntSelect {
     }
 
     fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
-        if let Input::Cancel = i { return Ok(Step::Cancel); }
+        if let Input::Cancel = i {
+            return Ok(Step::Cancel);
+        }
         match self.sel.feed(s, &i)? {
             SelOutcome::More => Ok(Step::Continue),
             SelOutcome::Empty => Ok(Step::Done),
@@ -125,9 +129,9 @@ impl Interactive for MntM {
             Prompt::new("Specify first terrain point", Accept::POINT)
         } else {
             Prompt::new("Specify next terrain point or", Accept::POINT)
-    .kw(&["Finish"])
-    .default("Finish")
-    .base_opt(self.points.last().map(|p| Vec2::new(p.x, p.y)))
+                .kw(&["Finish"])
+                .default("Finish")
+                .base_opt(self.points.last().map(|p| Vec2::new(p.x, p.y)))
         }
     }
 
@@ -135,24 +139,21 @@ impl Interactive for MntM {
         match i {
             Input::Cancel => Ok(Step::Cancel),
 
-Input::Keyword(k) if k.eq_ignore_ascii_case("finish") => {
-    if self.pending_xy.is_some() {
-        return Err(bad("mnt", "enter the elevation (Z) first"));
-    }
+            Input::Keyword(k) if k.eq_ignore_ascii_case("finish") => {
+                if self.pending_xy.is_some() {
+                    return Err(bad("mnt", "enter the elevation (Z) first"));
+                }
 
-    if self.points.len() < 3 {
-        return Err(bad("mnt", "at least three terrain points are required"));
-    }
+                if self.points.len() < 3 {
+                    return Err(bad("mnt", "at least three terrain points are required"));
+                }
 
-    create_surface(s, &self.points)?;
-    Ok(Step::Done)
-}
+                create_surface(s, &self.points)?;
+                Ok(Step::Done)
+            }
             Input::Point(p) if self.pending_xy.is_none() => {
                 if self.points.len() >= MAX_POINTS {
-                    return Err(bad(
-                        "mnt",
-                        format!("at most {MAX_POINTS} points are accepted per surface"),
-                    ));
+                    return Err(bad("mnt", format!("at most {MAX_POINTS} points are accepted per surface")));
                 }
 
                 if self.points.iter().any(|v| v.x == p.x && v.y == p.y) {
@@ -164,9 +165,7 @@ Input::Keyword(k) if k.eq_ignore_ascii_case("finish") => {
             }
 
             Input::Text(t) if self.pending_xy.is_some() => {
-                let z = crate::units::parse_distance(&t)
-                    .filter(|v| v.is_finite())
-                    .ok_or_else(|| bad("mnt", "enter a valid elevation"))?;
+                let z = crate::units::parse_distance(&t).filter(|v| v.is_finite()).ok_or_else(|| bad("mnt", "enter a valid elevation"))?;
 
                 let Some(xy) = self.pending_xy.take() else {
                     return Ok(Step::Continue);
@@ -246,8 +245,7 @@ fn run_mnt(s: &mut Session, p: &Value) -> Result<Value> {
         }
         return create_surface(s, &points);
     }
-    let raw = p.get("points").and_then(Value::as_array)
-        .ok_or_else(|| bad(cmd, "`points` must be an array of [x,y,z] coordinates"))?;
+    let raw = p.get("points").and_then(Value::as_array).ok_or_else(|| bad(cmd, "`points` must be an array of [x,y,z] coordinates"))?;
     if raw.len() < 3 {
         return Err(bad(cmd, "at least three survey points are required"));
     }
@@ -256,8 +254,7 @@ fn run_mnt(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let mut points = Vec::with_capacity(raw.len());
     for (i, item) in raw.iter().enumerate() {
-        let a = item.as_array().filter(|a| a.len() == 3)
-            .ok_or_else(|| bad(cmd, format!("point {} must contain exactly [x,y,z]", i + 1)))?;
+        let a = item.as_array().filter(|a| a.len() == 3).ok_or_else(|| bad(cmd, format!("point {} must contain exactly [x,y,z]", i + 1)))?;
         let xyz = [a[0].as_f64(), a[1].as_f64(), a[2].as_f64()];
         let [Some(x), Some(y), Some(z)] = xyz else {
             return Err(bad(cmd, format!("point {} contains a non-numeric coordinate", i + 1)));
@@ -318,7 +315,9 @@ fn run_mnt_import(s: &mut Session, p: &Value) -> Result<Value> {
 struct MntImportM;
 
 impl Interactive for MntImportM {
-    fn name(&self) -> &'static str { "MNTIMPORT" }
+    fn name(&self) -> &'static str {
+        "MNTIMPORT"
+    }
     fn prompt(&self, _s: &Session) -> Prompt {
         Prompt::new("Specify CSV/TXT/LAS/LAZ survey file path", Accept::TEXT)
     }
@@ -343,7 +342,9 @@ impl Interactive for MntImportM {
 struct MntContoursM;
 
 impl Interactive for MntContoursM {
-    fn name(&self) -> &'static str { "MNTCONTOURS" }
+    fn name(&self) -> &'static str {
+        "MNTCONTOURS"
+    }
     fn prompt(&self, _s: &Session) -> Prompt {
         Prompt::new("Specify contour interval", Accept::NUMBER).default("1.0")
     }
@@ -372,7 +373,9 @@ struct MntBoundaryM {
 }
 
 impl Interactive for MntBoundaryM {
-    fn name(&self) -> &'static str { "MNTBOUNDARY" }
+    fn name(&self) -> &'static str {
+        "MNTBOUNDARY"
+    }
     fn begin(&mut self, s: &mut Session) -> Result<Step> {
         let sel = s.selection().to_vec();
         if !sel.is_empty() && boundary_from_selection(s, &sel).is_some() {
@@ -422,7 +425,9 @@ impl Interactive for MntBoundaryM {
 struct MntVolumeM;
 
 impl Interactive for MntVolumeM {
-    fn name(&self) -> &'static str { "MNTVOLUME" }
+    fn name(&self) -> &'static str {
+        "MNTVOLUME"
+    }
     fn prompt(&self, _s: &Session) -> Prompt {
         Prompt::new("Specify reference elevation (datum Z)", Accept::NUMBER).default("0.0")
     }
@@ -450,7 +455,9 @@ struct MntProfileM {
 }
 
 impl Interactive for MntProfileM {
-    fn name(&self) -> &'static str { "MNTPROFILE" }
+    fn name(&self) -> &'static str {
+        "MNTPROFILE"
+    }
     fn begin(&mut self, s: &mut Session) -> Result<Step> {
         if !s.selection().is_empty() {
             self.picking_step = true;
@@ -490,8 +497,7 @@ impl Interactive for MntProfileM {
             Input::Enter | Input::Text(_) if self.picking_step => {
                 let step = match i {
                     Input::Enter => 1.0,
-                    Input::Text(t) => crate::units::parse_distance(&t)
-                        .ok_or_else(|| bad("mntprofile", "enter a positive sampling step"))?,
+                    Input::Text(t) => crate::units::parse_distance(&t).ok_or_else(|| bad("mntprofile", "enter a positive sampling step"))?,
                     _ => 1.0,
                 };
                 let params = if self.pts.len() >= 2 {
@@ -516,7 +522,9 @@ struct MntExportM {
 }
 
 impl Interactive for MntExportM {
-    fn name(&self) -> &'static str { "MNTEXPORT" }
+    fn name(&self) -> &'static str {
+        "MNTEXPORT"
+    }
     fn prompt(&self, _s: &Session) -> Prompt {
         if self.format.is_none() {
             Prompt::new("Export format", Accept::TEXT).kw(&["OBJ", "CSV"]).default("OBJ")
@@ -553,11 +561,7 @@ impl Interactive for MntExportM {
             Input::Text(path) if self.format.is_some() => {
                 let fmt = self.format.as_deref().unwrap_or("obj");
                 let path = path.trim().trim_matches('"');
-                let params = if path.is_empty() {
-                    json!({ "format": fmt })
-                } else {
-                    json!({ "format": fmt, "path": path })
-                };
+                let params = if path.is_empty() { json!({ "format": fmt }) } else { json!({ "format": fmt, "path": path }) };
                 let r = run_mnt_export(s, &params)?;
                 if let Some(saved) = r.get("path").and_then(Value::as_str) {
                     s.echo(format!("MNTEXPORT: wrote {} triangles to {saved}.", r["triangles"]));
@@ -588,8 +592,6 @@ fn boundary_from_selection(s: &Session, handles: &[cadcraft_doc::Handle]) -> Opt
     None
 }
 
-
-
 /// Clip the current 3DFACE terrain to an XY polygon boundary. Convex and concave polygons
 /// are supported; self-intersecting outlines follow the even-odd rule. Z is interpolated on
 /// each source triangle, so newly-created boundary vertices remain on the TIN plane.
@@ -601,8 +603,7 @@ fn run_mnt_boundary(s: &mut Session, p: &Value) -> Result<Value> {
         }
         let mut pts = Vec::with_capacity(raw.len());
         for (i, item) in raw.iter().enumerate() {
-            let a = item.as_array().filter(|a| a.len() >= 2)
-                .ok_or_else(|| bad(cmd, format!("boundary vertex {} must contain [x,y]", i + 1)))?;
+            let a = item.as_array().filter(|a| a.len() >= 2).ok_or_else(|| bad(cmd, format!("boundary vertex {} must contain [x,y]", i + 1)))?;
             let (Some(x), Some(y)) = (a[0].as_f64(), a[1].as_f64()) else {
                 return Err(bad(cmd, format!("boundary vertex {} is not numeric", i + 1)));
             };
@@ -617,8 +618,7 @@ fn run_mnt_boundary(s: &mut Session, p: &Value) -> Result<Value> {
         pts
     } else {
         let hs = super::targets(s, p)?;
-        boundary_from_selection(s, &hs)
-            .ok_or_else(|| bad(cmd, "provide `boundary: [[x,y], ...]` or select a polyline"))?
+        boundary_from_selection(s, &hs).ok_or_else(|| bad(cmd, "provide `boundary: [[x,y], ...]` or select a polyline"))?
     };
     if boundary.len() > 3 && boundary.last().is_some_and(|last| near_xy(boundary[0], *last, 1e-10)) {
         boundary.pop();
@@ -627,7 +627,9 @@ fn run_mnt_boundary(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(cmd, "the boundary is degenerate or has zero area"));
     }
     let convex = is_convex_polygon(&boundary);
-    if polygon_area2(&boundary) < 0.0 { boundary.reverse(); }
+    if polygon_area2(&boundary) < 0.0 {
+        boundary.reverse();
+    }
     let polygon_clip = if convex {
         None
     } else {
@@ -635,15 +637,22 @@ fn run_mnt_boundary(s: &mut Session, p: &Value) -> Result<Value> {
         if xy.len() > cadcraft_render::clip::MAX_CLIP_POINTS {
             return Err(bad(cmd, format!("the boundary has too many vertices (maximum {})", cadcraft_render::clip::MAX_CLIP_POINTS)));
         }
-        Some(cadcraft_render::clip::PolyClip::new(&xy)
-            .ok_or_else(|| bad(cmd, "the boundary is degenerate or has zero area"))?)
+        Some(cadcraft_render::clip::PolyClip::new(&xy).ok_or_else(|| bad(cmd, "the boundary is degenerate or has zero area"))?)
     };
 
-    let source: Vec<(cadcraft_doc::Handle, [Vec3; 3])> = s.doc()?.model.iter().filter_map(|entity| {
-        if let EntityKind::Face3d(face) = &entity.kind {
-            Some((entity.handle, [face.corners[0], face.corners[1], face.corners[2]]))
-        } else { None }
-    }).filter(|(_, tri)| tri.iter().all(|q| q.is_finite())).collect();
+    let source: Vec<(cadcraft_doc::Handle, [Vec3; 3])> = s
+        .doc()?
+        .model
+        .iter()
+        .filter_map(|entity| {
+            if let EntityKind::Face3d(face) = &entity.kind {
+                Some((entity.handle, [face.corners[0], face.corners[1], face.corners[2]]))
+            } else {
+                None
+            }
+        })
+        .filter(|(_, tri)| tri.iter().all(|q| q.is_finite()))
+        .collect();
     if source.is_empty() {
         return Err(bad(cmd, "no 3DFACE terrain triangles were found in model space"));
     }
@@ -656,15 +665,19 @@ fn run_mnt_boundary(s: &mut Session, p: &Value) -> Result<Value> {
         } else {
             let clipped = clip_triangle_to_convex_boundary(*tri, &boundary);
             if clipped.len() >= 3 {
-                for i in 1..clipped.len()-1 {
-                    let t = [clipped[0], clipped[i], clipped[i+1]];
-                    if orient(t[0], t[1], t[2]).abs() > 1e-12 { replacements.push(t); }
+                for i in 1..clipped.len() - 1 {
+                    let t = [clipped[0], clipped[i], clipped[i + 1]];
+                    if orient(t[0], t[1], t[2]).abs() > 1e-12 {
+                        replacements.push(t);
+                    }
                 }
             }
         }
     }
     let removed = source.len();
-    for (handle, _) in &source { s.doc_mut()?.remove_entity(*handle); }
+    for (handle, _) in &source {
+        s.doc_mut()?.remove_entity(*handle);
+    }
     for tri in &replacements {
         let corners = [tri[0], tri[1], tri[2], tri[2]];
         s.add_entity(EntityKind::Face3d(Face3d { corners, hidden_edges: 0b0100 }))?;
@@ -673,20 +686,30 @@ fn run_mnt_boundary(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn polygon_area2(poly: &[Vec3]) -> f64 {
-    (0..poly.len()).map(|i| {
-        let a = poly[i]; let b = poly[(i+1)%poly.len()]; a.x*b.y - b.x*a.y
-    }).sum()
+    (0..poly.len())
+        .map(|i| {
+            let a = poly[i];
+            let b = poly[(i + 1) % poly.len()];
+            a.x * b.y - b.x * a.y
+        })
+        .sum()
 }
 
 fn is_convex_polygon(poly: &[Vec3]) -> bool {
     let mut sign = 0i8;
     for i in 0..poly.len() {
-        let a=poly[i]; let b=poly[(i+1)%poly.len()]; let c=poly[(i+2)%poly.len()];
-        let cross=(b.x-a.x)*(c.y-b.y)-(b.y-a.y)*(c.x-b.x);
-        if cross.abs() <= 1e-12 { continue; }
-        let next=if cross > 0.0 { 1 } else { -1 };
-        if sign != 0 && sign != next { return false; }
-        sign=next;
+        let a = poly[i];
+        let b = poly[(i + 1) % poly.len()];
+        let c = poly[(i + 2) % poly.len()];
+        let cross = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
+        if cross.abs() <= 1e-12 {
+            continue;
+        }
+        let next = if cross > 0.0 { 1 } else { -1 };
+        if sign != 0 && sign != next {
+            return false;
+        }
+        sign = next;
     }
     sign != 0
 }
@@ -694,34 +717,40 @@ fn is_convex_polygon(poly: &[Vec3]) -> bool {
 fn clip_triangle_to_convex_boundary(tri: [Vec3; 3], boundary: &[Vec3]) -> Vec<Vec3> {
     let mut output = tri.to_vec();
     for i in 0..boundary.len() {
-        if output.is_empty() { break; }
-        let a=boundary[i]; let b=boundary[(i+1)%boundary.len()];
-        let input=std::mem::take(&mut output);
-        let Some(mut prev) = input.last().copied() else { break; };
-        let mut prev_inside=cross_xy(a,b,prev) >= -1e-10;
+        if output.is_empty() {
+            break;
+        }
+        let a = boundary[i];
+        let b = boundary[(i + 1) % boundary.len()];
+        let input = std::mem::take(&mut output);
+        let Some(mut prev) = input.last().copied() else {
+            break;
+        };
+        let mut prev_inside = cross_xy(a, b, prev) >= -1e-10;
         for curr in input {
-            let curr_inside=cross_xy(a,b,curr) >= -1e-10;
+            let curr_inside = cross_xy(a, b, curr) >= -1e-10;
             if curr_inside != prev_inside {
-                let d_prev=cross_xy(a,b,prev); let d_curr=cross_xy(a,b,curr);
-                let t=d_prev/(d_prev-d_curr);
-                output.push(Vec3::new(prev.x+(curr.x-prev.x)*t, prev.y+(curr.y-prev.y)*t, prev.z+(curr.z-prev.z)*t));
+                let d_prev = cross_xy(a, b, prev);
+                let d_curr = cross_xy(a, b, curr);
+                let t = d_prev / (d_prev - d_curr);
+                output.push(Vec3::new(prev.x + (curr.x - prev.x) * t, prev.y + (curr.y - prev.y) * t, prev.z + (curr.z - prev.z) * t));
             }
-            if curr_inside { output.push(curr); }
-            prev=curr; prev_inside=curr_inside;
+            if curr_inside {
+                output.push(curr);
+            }
+            prev = curr;
+            prev_inside = curr_inside;
         }
     }
     output
 }
 
 fn cross_xy(a: Vec3, b: Vec3, p: Vec3) -> f64 {
-    (b.x-a.x)*(p.y-a.y)-(b.y-a.y)*(p.x-a.x)
+    (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)
 }
 
 /// Clip one 3D source triangle against an arbitrary polygon and interpolate Z on the result.
-fn clip_triangle_to_polygon(
-    tri: [Vec3; 3],
-    clip: &cadcraft_render::clip::PolyClip,
-) -> std::result::Result<Vec<[Vec3; 3]>, String> {
+fn clip_triangle_to_polygon(tri: [Vec3; 3], clip: &cadcraft_render::clip::PolyClip) -> std::result::Result<Vec<[Vec3; 3]>, String> {
     let xy = [tri[0].xy(), tri[1].xy(), tri[2].xy()];
     if clip.may_leave_out(&xy) {
         return Err("the boundary is too complex to clip completely".into());
@@ -734,8 +763,7 @@ fn clip_triangle_to_polygon(
     for t in clipped.as_chunks::<3>().0 {
         let mut out_tri = [Vec3::ZERO; 3];
         for (dst, p) in out_tri.iter_mut().zip(t) {
-            let z = interpolate_z_on_triangle(tri, *p)
-                .ok_or_else(|| "could not interpolate terrain elevation on a clipped triangle".to_string())?;
+            let z = interpolate_z_on_triangle(tri, *p).ok_or_else(|| "could not interpolate terrain elevation on a clipped triangle".to_string())?;
             *dst = Vec3::new(p.x, p.y, z);
         }
         if orient(out_tri[0], out_tri[1], out_tri[2]).abs() > 1e-12 {
@@ -757,22 +785,30 @@ fn run_mnt_contours(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(cmd, "`interval` must be finite and greater than zero"));
     }
 
-    let faces: Vec<[Vec3; 3]> = s.doc()?.model.iter().filter_map(|entity| {
-        if let EntityKind::Face3d(face) = &entity.kind {
-            let c = face.corners;
-            Some([c[0], c[1], c[2]])
-        } else { None }
-    }).filter(|v| v.iter().all(|q| q.is_finite())).collect();
+    let faces: Vec<[Vec3; 3]> = s
+        .doc()?
+        .model
+        .iter()
+        .filter_map(|entity| {
+            if let EntityKind::Face3d(face) = &entity.kind {
+                let c = face.corners;
+                Some([c[0], c[1], c[2]])
+            } else {
+                None
+            }
+        })
+        .filter(|v| v.iter().all(|q| q.is_finite()))
+        .collect();
     if faces.is_empty() {
         return Err(bad(cmd, "no 3DFACE terrain triangles were found in model space"));
     }
 
     let min_z = faces.iter().flatten().map(|p| p.z).fold(f64::INFINITY, f64::min);
     let max_z = faces.iter().flatten().map(|p| p.z).fold(f64::NEG_INFINITY, f64::max);
-    let (min_x, max_x, min_y, max_y) = faces.iter().flatten().fold(
-        (f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY),
-        |(lx, hx, ly, hy), p| (lx.min(p.x), hx.max(p.x), ly.min(p.y), hy.max(p.y)),
-    );
+    let (min_x, max_x, min_y, max_y) =
+        faces.iter().flatten().fold((f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY), |(lx, hx, ly, hy), p| {
+            (lx.min(p.x), hx.max(p.x), ly.min(p.y), hy.max(p.y))
+        });
     let span_xy = (max_x - min_x).max(max_y - min_y);
     let tolerance = (span_xy * 1e-10).max(1e-8);
     let first_level = (min_z / interval).ceil() * interval;
@@ -818,7 +854,6 @@ fn run_mnt_contours(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({ "polylines": created, "levels": levels, "interval": interval, "sourceTriangles": faces.len() }))
 }
 
-
 fn near_xy(a: Vec3, b: Vec3, tolerance: f64) -> bool {
     (a.x - b.x).hypot(a.y - b.y) <= tolerance
 }
@@ -826,9 +861,7 @@ fn near_xy(a: Vec3, b: Vec3, tolerance: f64) -> bool {
 /// Join triangle/contour intersections into 3D polylines. Endpoints are keyed in XY
 /// because every segment on one contour level has the same elevation.
 fn join_contour_segments(segments: &[(Vec3, Vec3)], tolerance: f64) -> Vec<Vec<Vec3>> {
-    let key = |p: Vec3| -> (i64, i64) {
-        ((p.x / tolerance).round() as i64, (p.y / tolerance).round() as i64)
-    };
+    let key = |p: Vec3| -> (i64, i64) { ((p.x / tolerance).round() as i64, (p.y / tolerance).round() as i64) };
     let mut adjacency: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
     for (i, (a, b)) in segments.iter().enumerate() {
         adjacency.entry(key(*a)).or_default().push(i);
@@ -837,7 +870,9 @@ fn join_contour_segments(segments: &[(Vec3, Vec3)], tolerance: f64) -> Vec<Vec<V
     let mut used = vec![false; segments.len()];
     let mut result = Vec::new();
     for seed in 0..segments.len() {
-        if used[seed] { continue; }
+        if used[seed] {
+            continue;
+        }
         used[seed] = true;
         let (a, b) = segments[seed];
         let mut chain = vec![a, b];
@@ -849,18 +884,35 @@ fn join_contour_segments(segments: &[(Vec3, Vec3)], tolerance: f64) -> Vec<Vec<V
 }
 
 fn extend_contour_chain<F>(
-    chain: &mut Vec<Vec3>, used: &mut [bool], segments: &[(Vec3, Vec3)],
-    adjacency: &HashMap<(i64, i64), Vec<usize>>, tolerance: f64, at_front: bool, key: &F,
-) where F: Fn(Vec3) -> (i64, i64) {
+    chain: &mut Vec<Vec3>,
+    used: &mut [bool],
+    segments: &[(Vec3, Vec3)],
+    adjacency: &HashMap<(i64, i64), Vec<usize>>,
+    tolerance: f64,
+    at_front: bool,
+    key: &F,
+) where
+    F: Fn(Vec3) -> (i64, i64),
+{
     while let Some(endpoint) = if at_front { chain.first().copied() } else { chain.last().copied() } {
-        let Some(candidates) = adjacency.get(&key(endpoint)) else { break; };
-        let next = candidates.iter().copied().find(|i| !used[*i] &&
-            (near_xy(segments[*i].0, endpoint, tolerance) || near_xy(segments[*i].1, endpoint, tolerance)));
-        let Some(i) = next else { break; };
+        let Some(candidates) = adjacency.get(&key(endpoint)) else {
+            break;
+        };
+        let next = candidates
+            .iter()
+            .copied()
+            .find(|i| !used[*i] && (near_xy(segments[*i].0, endpoint, tolerance) || near_xy(segments[*i].1, endpoint, tolerance)));
+        let Some(i) = next else {
+            break;
+        };
         used[i] = true;
         let (a, b) = segments[i];
         let other = if near_xy(a, endpoint, tolerance) { b } else { a };
-        if at_front { chain.insert(0, other); } else { chain.push(other); }
+        if at_front {
+            chain.insert(0, other);
+        } else {
+            chain.push(other);
+        }
     }
 }
 
@@ -889,14 +941,26 @@ fn validate_unique_xy(points: &[Vec3]) -> std::result::Result<(), String> {
 /// Parse common French survey exports: X;Y;Z, ID;X;Y;Z, comma CSV, TSV or whitespace.
 /// A non-numeric first row is treated as a column header; subsequent malformed rows fail.
 fn parse_survey_points(data: &str) -> std::result::Result<Vec<Vec3>, String> {
-    let first = data.lines().find(|line| !line.trim().is_empty() && !line.trim_start().starts_with('#'))
+    let first = data
+        .lines()
+        .find(|line| !line.trim().is_empty() && !line.trim_start().starts_with('#'))
         .ok_or_else(|| "the import data is empty".to_string())?;
-    let delimiter = if first.contains(';') { Some(';') } else if first.contains('\t') { Some('\t') } else if first.contains(',') { Some(',') } else { None };
+    let delimiter = if first.contains(';') {
+        Some(';')
+    } else if first.contains('\t') {
+        Some('\t')
+    } else if first.contains(',') {
+        Some(',')
+    } else {
+        None
+    };
     let mut points = Vec::new();
     let mut header_skipped = false;
     for (line_idx, raw) in data.lines().enumerate() {
         let line = raw.trim();
-        if line.is_empty() || line.starts_with('#') { continue; }
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
         let fields: Vec<&str> = match delimiter {
             Some(d) => line.split(d).map(str::trim).collect(),
             None => line.split_whitespace().collect(),
@@ -905,21 +969,33 @@ fn parse_survey_points(data: &str) -> std::result::Result<Vec<Vec3>, String> {
             3 => &fields[..],
             4 => &fields[1..], // common point-number, X, Y, Z exports
             _ => {
-                if points.is_empty() && !header_skipped { header_skipped = true; continue; }
+                if points.is_empty() && !header_skipped {
+                    header_skipped = true;
+                    continue;
+                }
                 return Err(format!("line {}: expected X,Y,Z or ID,X,Y,Z", line_idx + 1));
             }
         };
         let parsed: Option<Vec<f64>> = coords.iter().map(|v| parse_coordinate(v)).collect();
         let Some(v) = parsed else {
-            if points.is_empty() && !header_skipped { header_skipped = true; continue; }
+            if points.is_empty() && !header_skipped {
+                header_skipped = true;
+                continue;
+            }
             return Err(format!("line {}: invalid numeric coordinate", line_idx + 1));
         };
         let point = Vec3::new(v[0], v[1], v[2]);
-        if !point.is_finite() { return Err(format!("line {}: non-finite coordinate", line_idx + 1)); }
+        if !point.is_finite() {
+            return Err(format!("line {}: non-finite coordinate", line_idx + 1));
+        }
         points.push(point);
-        if points.len() > MAX_POINTS { return Err(format!("at most {MAX_POINTS} points are accepted per surface")); }
+        if points.len() > MAX_POINTS {
+            return Err(format!("at most {MAX_POINTS} points are accepted per surface"));
+        }
     }
-    if points.len() < 3 { return Err("at least three valid survey points are required".into()); }
+    if points.len() < 3 {
+        return Err("at least three valid survey points are required".into());
+    }
     validate_unique_xy(&points)?;
     Ok(points)
 }
@@ -939,12 +1015,14 @@ fn orient(a: Vec3, b: Vec3, c: Vec3) -> f64 {
 /// Bowyer-Watson incremental Delaunay triangulation in XY; elevations are retained unchanged.
 fn delaunay(input: &[Vec3]) -> Option<Vec<[usize; 3]>> {
     let n = input.len();
-    let (min_x, max_x, min_y, max_y) = input.iter().fold(
-        (f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY),
-        |(lx, hx, ly, hy), p| (lx.min(p.x), hx.max(p.x), ly.min(p.y), hy.max(p.y)),
-    );
+    let (min_x, max_x, min_y, max_y) =
+        input.iter().fold((f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY), |(lx, hx, ly, hy), p| {
+            (lx.min(p.x), hx.max(p.x), ly.min(p.y), hy.max(p.y))
+        });
     let span = (max_x - min_x).max(max_y - min_y);
-    if !span.is_finite() || span <= 0.0 { return None; }
+    if !span.is_finite() || span <= 0.0 {
+        return None;
+    }
     let cx = min_x + (max_x - min_x) * 0.5;
     let cy = min_y + (max_y - min_y) * 0.5;
     let mut pts = input.to_vec();
@@ -957,32 +1035,49 @@ fn delaunay(input: &[Vec3]) -> Option<Vec<[usize; 3]>> {
     for pi in 0..n {
         let mut bad = Vec::new();
         for (ti, t) in tris.iter().enumerate() {
-            if in_circumcircle(pts[pi], pts[t.0], pts[t.1], pts[t.2]) { bad.push(ti); }
+            if in_circumcircle(pts[pi], pts[t.0], pts[t.1], pts[t.2]) {
+                bad.push(ti);
+            }
         }
-        if bad.is_empty() { continue; }
+        if bad.is_empty() {
+            continue;
+        }
         let mut edges: Vec<(usize, usize, usize)> = Vec::new();
         for &ti in &bad {
             let t = tris[ti];
             for (a, b) in [(t.0, t.1), (t.1, t.2), (t.2, t.0)] {
                 if let Some(e) = edges.iter_mut().find(|e| (e.0 == b && e.1 == a) || (e.0 == a && e.1 == b)) {
                     e.2 += 1;
-                } else { edges.push((a, b, 1)); }
+                } else {
+                    edges.push((a, b, 1));
+                }
             }
         }
-        for &ti in bad.iter().rev() { tris.swap_remove(ti); }
+        for &ti in bad.iter().rev() {
+            tris.swap_remove(ti);
+        }
         for (a, b, count) in edges {
             if count == 1 {
                 let o = orient(pts[a], pts[b], pts[pi]);
                 if o.abs() > f64::EPSILON {
-                    if o > 0.0 { tris.push(Tri(a, b, pi)); } else { tris.push(Tri(b, a, pi)); }
+                    if o > 0.0 {
+                        tris.push(Tri(a, b, pi));
+                    } else {
+                        tris.push(Tri(b, a, pi));
+                    }
                 }
             }
         }
     }
-    let out: Vec<[usize; 3]> = tris.into_iter().filter_map(|t| {
-        if t.0 >= n || t.1 >= n || t.2 >= n { return None; }
-        (orient(pts[t.0], pts[t.1], pts[t.2]).abs() > f64::EPSILON).then_some([t.0, t.1, t.2])
-    }).collect();
+    let out: Vec<[usize; 3]> = tris
+        .into_iter()
+        .filter_map(|t| {
+            if t.0 >= n || t.1 >= n || t.2 >= n {
+                return None;
+            }
+            (orient(pts[t.0], pts[t.1], pts[t.2]).abs() > f64::EPSILON).then_some([t.0, t.1, t.2])
+        })
+        .collect();
     (!out.is_empty()).then_some(out)
 }
 
@@ -990,9 +1085,7 @@ fn in_circumcircle(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> bool {
     let (ax, ay) = (a.x - p.x, a.y - p.y);
     let (bx, by) = (b.x - p.x, b.y - p.y);
     let (cx, cy) = (c.x - p.x, c.y - p.y);
-    let det = (ax * ax + ay * ay) * (bx * cy - cx * by)
-        - (bx * bx + by * by) * (ax * cy - cx * ay)
-        + (cx * cx + cy * cy) * (ax * by - bx * ay);
+    let det = (ax * ax + ay * ay) * (bx * cy - cx * by) - (bx * bx + by * by) * (ax * cy - cx * ay) + (cx * cx + cy * cy) * (ax * by - bx * ay);
     let o = orient(a, b, c);
     if o > 0.0 { det >= 0.0 } else { det <= 0.0 }
 }
@@ -1000,7 +1093,9 @@ fn in_circumcircle(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> bool {
 struct MntElevationM;
 
 impl super::Interactive for MntElevationM {
-    fn name(&self) -> &'static str { "MNTELEVATION" }
+    fn name(&self) -> &'static str {
+        "MNTELEVATION"
+    }
     fn prompt(&self, _s: &Session) -> Prompt {
         Prompt::new("Specify XY point on terrain", Accept::POINT)
     }
@@ -1175,29 +1270,18 @@ fn triangle_cut_fill_against_datum(tri: [Vec3; 3], datum: f64) -> (f64, f64) {
         return (0.0, area(tri[0], tri[1], tri[2]) * (-(h[0] + h[1] + h[2])) / 3.0);
     }
     // Split triangle along h == 0: either 1 vertex above and 2 below, or 1 below and 2 above.
-    let (single_idx, pair_a, pair_b, single_is_cut) = if above.len() == 1 {
-        (above[0], below[0], below[1], true)
-    } else {
-        (below[0], above[0], above[1], false)
-    };
+    let (single_idx, pair_a, pair_b, single_is_cut) =
+        if above.len() == 1 { (above[0], below[0], below[1], true) } else { (below[0], above[0], above[1], false) };
     let interp = |i: usize, j: usize| -> Vec3 {
         let t = h[i] / (h[i] - h[j]);
-        Vec3::new(
-            tri[i].x + (tri[j].x - tri[i].x) * t,
-            tri[i].y + (tri[j].y - tri[i].y) * t,
-            datum,
-        )
+        Vec3::new(tri[i].x + (tri[j].x - tri[i].x) * t, tri[i].y + (tri[j].y - tri[i].y) * t, datum)
     };
     let q_a = interp(single_idx, pair_a);
     let q_b = interp(single_idx, pair_b);
     let v_single = area(tri[single_idx], q_a, q_b) * h[single_idx].abs() / 3.0;
-    let v_quad = area(q_a, tri[pair_a], tri[pair_b]) * (h[pair_a].abs() + h[pair_b].abs()) / 3.0
-        + area(q_a, tri[pair_b], q_b) * h[pair_b].abs() / 3.0;
-    if single_is_cut {
-        (v_single, v_quad)
-    } else {
-        (v_quad, v_single)
-    }
+    let v_quad =
+        area(q_a, tri[pair_a], tri[pair_b]) * (h[pair_a].abs() + h[pair_b].abs()) / 3.0 + area(q_a, tri[pair_b], q_b) * h[pair_b].abs() / 3.0;
+    if single_is_cut { (v_single, v_quad) } else { (v_quad, v_single) }
 }
 
 fn run_mnt_volume(s: &mut Session, p: &Value) -> Result<Value> {
@@ -1220,10 +1304,7 @@ fn run_mnt_volume(s: &mut Session, p: &Value) -> Result<Value> {
         fill += f;
     }
     let net = cut - fill;
-    s.echo(format!(
-        "Volume (datum Z={:.3}): Cut={:.3}, Fill={:.3}, Net={:.3}",
-        datum, cut, fill, net
-    ));
+    s.echo(format!("Volume (datum Z={:.3}): Cut={:.3}, Fill={:.3}, Net={:.3}", datum, cut, fill, net));
     Ok(json!({
         "datum": datum,
         "cutVolume": cut,
@@ -1243,10 +1324,7 @@ fn run_mnt_profile(s: &mut Session, p: &Value) -> Result<Value> {
     let path: Vec<Vec2> = if let Some(arr) = p.get("points").and_then(Value::as_array) {
         let mut pts = Vec::with_capacity(arr.len());
         for (i, item) in arr.iter().enumerate() {
-            let a = item
-                .as_array()
-                .filter(|a| a.len() >= 2)
-                .ok_or_else(|| bad(cmd, format!("point {} must be [x, y]", i + 1)))?;
+            let a = item.as_array().filter(|a| a.len() >= 2).ok_or_else(|| bad(cmd, format!("point {} must be [x, y]", i + 1)))?;
             let (Some(x), Some(y)) = (a[0].as_f64(), a[1].as_f64()) else {
                 return Err(bad(cmd, format!("point {} is not numeric", i + 1)));
             };
@@ -1334,14 +1412,7 @@ fn run_mnt_profile(s: &mut Session, p: &Value) -> Result<Value> {
         out_samples.push(json!({ "station": st, "x": q.x, "y": q.y, "z": q.z }));
     }
 
-    let handle = if drape {
-        Some(
-            s.add_entity(EntityKind::Polyline3d(Polyline3d { points: samples, closed: false }))?
-                .hex(),
-        )
-    } else {
-        None
-    };
+    let handle = if drape { Some(s.add_entity(EntityKind::Polyline3d(Polyline3d { points: samples, closed: false }))?.hex()) } else { None };
     Ok(json!({ "samples": out_samples, "handle": handle }))
 }
 
@@ -1388,8 +1459,7 @@ mod tests {
 
     #[test]
     fn triangulates_a_square_into_two_faces() {
-        let p = [Vec3::new(0.0, 0.0, 1.0), Vec3::new(10.0, 0.0, 2.0),
-            Vec3::new(10.0, 10.0, 3.0), Vec3::new(0.0, 10.0, 4.0)];
+        let p = [Vec3::new(0.0, 0.0, 1.0), Vec3::new(10.0, 0.0, 2.0), Vec3::new(10.0, 10.0, 3.0), Vec3::new(0.0, 10.0, 4.0)];
         let t = delaunay(&p).unwrap();
         assert_eq!(t.len(), 2);
         assert!(t.iter().all(|f| f.iter().all(|i| *i < p.len())));
@@ -1423,12 +1493,13 @@ mod tests {
         let boundary = [Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0), Vec3::new(1.0, 1.0, 0.0), Vec3::new(0.0, 1.0, 0.0)];
         let clipped = clip_triangle_to_convex_boundary(tri, &boundary);
         assert!(clipped.len() >= 3);
-        assert!(clipped.iter().all(|p| p.x >= -1e-9 && p.x <= 1.0+1e-9 && p.y >= -1e-9 && p.y <= 1.0+1e-9));
+        assert!(clipped.iter().all(|p| p.x >= -1e-9 && p.x <= 1.0 + 1e-9 && p.y >= -1e-9 && p.y <= 1.0 + 1e-9));
     }
 
     #[test]
     fn detects_concave_boundary() {
-        let boundary = [Vec3::new(0.0,0.0,0.0), Vec3::new(2.0,0.0,0.0), Vec3::new(1.0,1.0,0.0), Vec3::new(2.0,2.0,0.0), Vec3::new(0.0,2.0,0.0)];
+        let boundary =
+            [Vec3::new(0.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 0.0), Vec3::new(1.0, 1.0, 0.0), Vec3::new(2.0, 2.0, 0.0), Vec3::new(0.0, 2.0, 0.0)];
         assert!(!is_convex_polygon(&boundary));
     }
 

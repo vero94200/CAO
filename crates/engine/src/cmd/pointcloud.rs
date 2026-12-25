@@ -108,8 +108,7 @@ impl Interactive for PcExportM {
         } else if self.format.is_none() {
             Prompt::new("Export format", Accept::TEXT).kw(&["CSV", "XYZ"]).default("CSV")
         } else {
-            Prompt::new("Output file path", Accept::TEXT)
-                .default(default_export_path(s, self.format.as_deref().unwrap_or("csv")))
+            Prompt::new("Output file path", Accept::TEXT).default(default_export_path(s, self.format.as_deref().unwrap_or("csv")))
         }
     }
 
@@ -142,9 +141,7 @@ impl Interactive for PcExportM {
         let format = self.format.as_deref().unwrap_or("csv");
         let path = match i {
             Input::Enter => default_export_path(s, format),
-            Input::Text(path) | Input::Keyword(path) if !path.trim().is_empty() => {
-                path.trim().trim_matches('"').to_string()
-            }
+            Input::Text(path) | Input::Keyword(path) if !path.trim().is_empty() => path.trim().trim_matches('"').to_string(),
             _ => return Ok(Step::Continue),
         };
         let r = run_pc_export(s, &json!({ "format": format, "path": path }))?;
@@ -210,9 +207,7 @@ impl Interactive for PcFilterM {
                     Ok(Step::Continue)
                 }
                 Input::Text(t) => {
-                    let value = crate::units::parse_distance(&t)
-                        .filter(|v| v.is_finite())
-                        .ok_or_else(|| bad("pcfilter", "enter a valid number"))?;
+                    let value = crate::units::parse_distance(&t).filter(|v| v.is_finite()).ok_or_else(|| bad("pcfilter", "enter a valid number"))?;
                     if !matches!(key, "zMin" | "zMax") && value <= 0.0 {
                         return Err(bad("pcfilter", "enter a positive number"));
                     }
@@ -266,20 +261,15 @@ fn default_export_path(s: &Session, format: &str) -> String {
 
 fn target_points(s: &Session, p: &Value) -> Result<Vec<(Handle, Vec3)>> {
     let doc = s.doc()?;
-    let explicit: Option<Vec<Handle>> = p.get("handles").and_then(Value::as_array).map(|arr| {
-        arr.iter()
-            .filter_map(|v| v.as_str().and_then(Handle::parse_hex).or_else(|| v.as_u64().map(Handle)))
-            .collect()
-    });
+    let explicit: Option<Vec<Handle>> = p
+        .get("handles")
+        .and_then(Value::as_array)
+        .map(|arr| arr.iter().filter_map(|v| v.as_str().and_then(Handle::parse_hex).or_else(|| v.as_u64().map(Handle))).collect());
     let handles: Vec<Handle> = match explicit {
         Some(hs) => hs,
         None => {
             let sel = s.selection();
-            if sel.is_empty() {
-                doc.model.iter().map(|e| e.handle).collect()
-            } else {
-                sel.to_vec()
-            }
+            if sel.is_empty() { doc.model.iter().map(|e| e.handle).collect() } else { sel.to_vec() }
         }
     };
     let mut out = Vec::new();
@@ -308,10 +298,7 @@ fn parse_cloud_points_sampled(data: &str, stride: usize, max_points: usize) -> s
     if max_points == 0 {
         return Err("the point limit must be greater than zero".into());
     }
-    let mut lines = data
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('#') && !l.starts_with("//"));
+    let mut lines = data.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#') && !l.starts_with("//"));
     let first = lines.next().ok_or_else(|| "the point cloud data is empty".to_string())?;
     let delimiter = if first.contains(';') {
         Some(';')
@@ -405,32 +392,21 @@ fn parse_num(s: &str) -> Option<f64> {
 fn number_param(cmd: &str, p: &Value, key: &str) -> Result<Option<f64>> {
     match p.get(key) {
         None | Some(Value::Null) => Ok(None),
-        Some(v) => v
-            .as_f64()
-            .filter(|v| v.is_finite())
-            .map(Some)
-            .ok_or_else(|| bad(cmd, format!("`{key}` must be a finite number"))),
+        Some(v) => v.as_f64().filter(|v| v.is_finite()).map(Some).ok_or_else(|| bad(cmd, format!("`{key}` must be a finite number"))),
     }
 }
 
 fn voxel_decimate<T: Copy>(items: &[(T, Vec3)], voxel: f64) -> Vec<(T, Vec3)> {
     let mut cells: HashMap<(i64, i64, i64), Vec<(T, Vec3)>> = HashMap::new();
     for &(tag, p) in items {
-        let key = (
-            (p.x / voxel).floor() as i64,
-            (p.y / voxel).floor() as i64,
-            (p.z / voxel).floor() as i64,
-        );
+        let key = ((p.x / voxel).floor() as i64, (p.y / voxel).floor() as i64, (p.z / voxel).floor() as i64);
         cells.entry(key).or_default().push((tag, p));
     }
     let mut out = Vec::with_capacity(cells.len());
     for (_, group) in cells {
         let n = group.len() as f64;
         let centroid = group.iter().fold(Vec3::ZERO, |acc, (_, p)| acc + *p) * (1.0 / n);
-        if let Some(best) = group
-            .into_iter()
-            .min_by(|(_, a), (_, b)| (*a - centroid).len().total_cmp(&(*b - centroid).len()))
-        {
+        if let Some(best) = group.into_iter().min_by(|(_, a), (_, b)| (*a - centroid).len().total_cmp(&(*b - centroid).len())) {
             out.push(best);
         }
     }
@@ -457,8 +433,7 @@ fn read_cloud_bytes(cmd: &str, path: &str) -> Result<Vec<u8>> {
     #[cfg(not(target_arch = "wasm32"))]
     {
         crate::file_access::check_read(path).map_err(|e| bad(cmd, e))?;
-        crate::capped_read::read_capped(std::path::Path::new(path), MAX_CLOUD_BYTES)
-            .map_err(|e| bad(cmd, format!("cannot read `{path}`: {e}")))
+        crate::capped_read::read_capped(std::path::Path::new(path), MAX_CLOUD_BYTES).map_err(|e| bad(cmd, format!("cannot read `{path}`: {e}")))
     }
     #[cfg(target_arch = "wasm32")]
     {
@@ -468,9 +443,9 @@ fn read_cloud_bytes(cmd: &str, path: &str) -> Result<Vec<u8>> {
 }
 
 pub(super) fn is_las_path(path: &str) -> bool {
-    std::path::Path::new(path).extension().is_some_and(|ext| {
-        ext.to_str().is_some_and(|ext| ext.eq_ignore_ascii_case("las") || ext.eq_ignore_ascii_case("laz"))
-    })
+    std::path::Path::new(path)
+        .extension()
+        .is_some_and(|ext| ext.to_str().is_some_and(|ext| ext.eq_ignore_ascii_case("las") || ext.eq_ignore_ascii_case("laz")))
 }
 
 /// Load either a text cloud or a LAS/LAZ file. The host installs the LAS reader
@@ -548,10 +523,7 @@ fn run_pc_export(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let path_out = p.get("path").and_then(Value::as_str).map(str::trim).filter(|path| !path.is_empty());
     let format = if let Some(value) = p.get("format") {
-        value
-            .as_str()
-            .map(str::to_ascii_lowercase)
-            .ok_or_else(|| bad(cmd, "`format` must be \"csv\" or \"xyz\""))?
+        value.as_str().map(str::to_ascii_lowercase).ok_or_else(|| bad(cmd, "`format` must be \"csv\" or \"xyz\""))?
     } else if path_out.is_some_and(|path| std::path::Path::new(path).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("xyz"))) {
         "xyz".to_string()
     } else {
@@ -562,7 +534,11 @@ fn run_pc_export(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let delim = match p.get("delimiter") {
         None | Some(Value::Null) => {
-            if format == "xyz" { " " } else { "," }
+            if format == "xyz" {
+                " "
+            } else {
+                ","
+            }
         }
         Some(value) => value.as_str().ok_or_else(|| bad(cmd, "`delimiter` must be a string"))?,
     };
@@ -571,10 +547,9 @@ fn run_pc_export(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let prec = match p.get("precision") {
         None | Some(Value::Null) => 3,
-        Some(value) => value
-            .as_u64()
-            .filter(|precision| *precision <= 10)
-            .ok_or_else(|| bad(cmd, "`precision` must be an integer from 0 to 10"))? as usize,
+        Some(value) => {
+            value.as_u64().filter(|precision| *precision <= 10).ok_or_else(|| bad(cmd, "`precision` must be an integer from 0 to 10"))? as usize
+        }
     };
     let header = match p.get("header") {
         None | Some(Value::Null) => format == "csv",
@@ -603,12 +578,8 @@ fn write_cloud_text(cmd: &str, path: &str, text: &str) -> Result<()> {
     }
     #[cfg(target_arch = "wasm32")]
     {
-        let name = std::path::Path::new(path)
-            .file_name()
-            .map(|name| name.to_string_lossy().to_string())
-            .unwrap_or_else(|| path.to_string());
-        let deliver = super::file::deliver()
-            .ok_or_else(|| bad(cmd, "files can't be written in this build; omit `path` to get the text"))?;
+        let name = std::path::Path::new(path).file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_else(|| path.to_string());
+        let deliver = super::file::deliver().ok_or_else(|| bad(cmd, "files can't be written in this build; omit `path` to get the text"))?;
         deliver(&name, "text/plain", text.as_bytes()).map_err(|e| bad(cmd, format!("{name}: {e}")))
     }
 }
@@ -723,12 +694,7 @@ fn run_pc_stats(s: &mut Session, p: &Value) -> Result<Value> {
 fn bounds_3d(pts: &[Vec3]) -> (Vec3, Vec3) {
     pts.iter().fold(
         (Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY), Vec3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY)),
-        |(lo, hi), p| {
-            (
-                Vec3::new(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z)),
-                Vec3::new(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z)),
-            )
-        },
+        |(lo, hi), p| (Vec3::new(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z)), Vec3::new(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z))),
     )
 }
 
