@@ -371,6 +371,55 @@ fn focus_pedit_vertex(app: &mut CadApp) {
     }
 }
 
+fn draw_property_vertex(
+    app: &CadApp,
+    painter: &egui::Painter,
+    xf: &Xf,
+    paper_xf: &Xf,
+    clip: Rect,
+    active_clip: Option<&cadcraft_render::clip::PolyClip>,
+    t: Tokens,
+) {
+    if app.session.running.is_some() {
+        return;
+    }
+    let Some(vertex) = app.canvas.quick_properties_vertex.or(app.canvas.properties_vertex) else { return };
+    let Ok(st) = app.session.state() else { return };
+    if vertex.drawing != st.uid || !app.session.selection().contains(&vertex.handle) {
+        return;
+    }
+    let Some(entity) = st.doc.entity(vertex.handle) else { return };
+    if st.doc.space_of(vertex.handle) != Some(st.edit_space()) || !st.shows(entity) {
+        return;
+    }
+    let screen = xf.to_screen(vertex.point);
+    if !screen.x.is_finite()
+        || !screen.y.is_finite()
+        || !clip.contains(screen)
+        || active_clip.is_some_and(|clip| !clip.contains(paper_xf.to_world(screen)))
+    {
+        return;
+    }
+    let painter = painter.with_clip_rect(clip);
+    let radius = (app.session.settings.gripsize as f32 + 4.0).max(8.0);
+    painter.circle_stroke(screen, radius, Stroke::new(2.0, t.grip_hot));
+    let galley = painter.layout_no_wrap((vertex.index + 1).to_string(), egui::FontId::proportional(12.0), Tokens::LIGHT.text);
+    let size = galley.size() + vec2(6.0, 4.0);
+    let min = clip.min + vec2(2.0, 2.0);
+    let max_x = (clip.right() - 2.0 - size.x).max(min.x);
+    let max_y = (clip.bottom() - 2.0 - size.y).max(min.y);
+    let mut at = screen + vec2(radius + 4.0, -radius - 4.0 - size.y);
+    if at.y < min.y {
+        at.y = screen.y + radius + 4.0;
+    }
+    at.x = at.x.clamp(min.x, max_x);
+    at.y = at.y.clamp(min.y, max_y);
+    let badge = Rect::from_min_size(at, size);
+    painter.rect_filled(badge, 2.0, t.paper);
+    painter.rect_stroke(badge, 2.0, Stroke::new(1.0, t.grip_hot), egui::StrokeKind::Inside);
+    painter.galley(at + vec2(3.0, 2.0), galley, Tokens::LIGHT.text);
+}
+
 /// Snapshot of the cached GPU mesh keys and vertex origins across the drawing, active layout
 /// viewport, and selection highlight layers.
 #[doc(hidden)]
@@ -1603,6 +1652,7 @@ fn paint_canvas(frame: CanvasPaint<'_>) {
         }
     }
     draw_selection_grips(app, painter, &xf, rect, hover_pos, t);
+    draw_property_vertex(app, painter, &xf, &xf_paper, clip, active_clip.as_ref(), t);
     // Do not retain AREA validation across separate commands. The exact
     // coordinates in the cache key also cover Undo and changed selections.
     if app.session.active_command_id() != Some("area") {

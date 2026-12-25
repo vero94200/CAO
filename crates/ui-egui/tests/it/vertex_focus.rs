@@ -55,6 +55,36 @@ fn assert_visible(app: &CadApp, point: Vec2) {
     assert!(xf.rect.shrink(20.0).contains(screen), "vertex {point:?} is offscreen at {screen:?} in {:?}", xf.rect);
 }
 
+fn assert_active_marker(h: &Harness<'static, CadApp>, index: usize, point: Vec2) {
+    fn visit(shape: &egui::Shape, screen: egui::Pos2, canvas: egui::Rect, label: &str, hot: egui::Color32, ring: &mut bool, text: &mut bool) {
+        match shape {
+            egui::Shape::Circle(c) if c.center.distance(screen) < 0.5 && c.radius >= 8.0 && c.stroke.color == hot && c.stroke.width >= 2.0 => {
+                *ring = true;
+            }
+            egui::Shape::Text(t) if t.galley.text() == label && canvas.contains(t.pos) && t.pos.distance(screen) < 80.0 => {
+                *text = true;
+            }
+            egui::Shape::Vec(shapes) => {
+                for shape in shapes {
+                    visit(shape, screen, canvas, label, hot, ring, text);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let xf = h.state().canvas.xf.expect("the canvas has been drawn");
+    let screen = xf.to_screen(point);
+    let label = (index + 1).to_string();
+    let hot = cadcraft_ui_egui::theme::Tokens::get().grip_hot;
+    let mut ring = false;
+    let mut text = false;
+    for clipped in &h.output().shapes {
+        visit(&clipped.shape, screen, xf.rect, &label, hot, &mut ring, &mut text);
+    }
+    assert!(ring && text, "active vertex {label} has no ring and number at {screen:?} (ring={ring}, text={text})");
+}
+
 #[test]
 fn properties_bring_each_selected_vertex_into_view() {
     let mut app = CadApp::new(Session::default(), Services::default());
@@ -62,17 +92,21 @@ fn properties_bring_each_selected_vertex_into_view() {
     let mut h = harness(app);
     h.run_steps(6);
     assert_visible(h.state(), Vec2::ZERO);
+    assert_active_marker(&h, 0, Vec2::ZERO);
     let center = h.state().session.state().unwrap().view().center;
     h.run_steps(2);
     assert_eq!(h.state().session.state().unwrap().view().center, center);
     h.get(by().label(">").role(egui::accesskit::Role::Button)).click();
     h.run_steps(4);
     assert_visible(h.state(), Vec2::new(1000.0, 0.0));
+    assert_active_marker(&h, 1, Vec2::new(1000.0, 0.0));
     h.get(by().label(">").role(egui::accesskit::Role::Button)).click();
     h.run_steps(4);
     assert_visible(h.state(), Vec2::new(1000.0, 1000.0));
+    assert_active_marker(&h, 2, Vec2::new(1000.0, 1000.0));
     type_into(&mut h, "Vertex X", "1000.0000", "2000");
     assert_visible(h.state(), Vec2::new(2000.0, 1000.0));
+    assert_active_marker(&h, 2, Vec2::new(2000.0, 1000.0));
     let EntityKind::LwPolyline(pl) = &h.state().session.doc().unwrap().entity(handle).unwrap().kind else { panic!() };
     assert_eq!(pl.vertices[2].p, Vec2::new(2000.0, 1000.0));
 }
@@ -84,14 +118,18 @@ fn properties_bring_each_selected_3d_vertex_into_view() {
     let mut h = harness(app);
     h.run_steps(6);
     assert_visible(h.state(), Vec2::ZERO);
+    assert_active_marker(&h, 0, Vec2::ZERO);
     h.get(by().label(">").role(egui::accesskit::Role::Button)).click();
     h.run_steps(4);
     assert_visible(h.state(), Vec2::new(1000.0, 0.0));
+    assert_active_marker(&h, 1, Vec2::new(1000.0, 0.0));
     h.get(by().label(">").role(egui::accesskit::Role::Button)).click();
     h.run_steps(4);
     assert_visible(h.state(), Vec2::new(1000.0, 1000.0));
+    assert_active_marker(&h, 2, Vec2::new(1000.0, 1000.0));
     type_into(&mut h, "Vertex X", "1000.0000", "2000");
     assert_visible(h.state(), Vec2::new(2000.0, 1000.0));
+    assert_active_marker(&h, 2, Vec2::new(2000.0, 1000.0));
     let EntityKind::Polyline3d(pl) = &h.state().session.doc().unwrap().entity(handle).unwrap().kind else { panic!() };
     assert_eq!(pl.points[2], Vec3::new(2000.0, 1000.0, 20.0));
 }
