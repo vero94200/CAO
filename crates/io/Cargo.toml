@@ -24,6 +24,7 @@ serde = { workspace = true }
 craft-pdf = { workspace = true, features = ["write", "interpret"] }
 kurbo = { workspace = true }
 lyon_tessellation = { workspace = true }
+las = { workspace = true }
 
 # System printers (src/printers.rs): the shared spooler; not on the web.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

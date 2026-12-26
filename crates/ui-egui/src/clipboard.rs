@@ -47,6 +47,12 @@ pub enum ShortcutAction {
     PasteTable(String),
     /// A picture on the system clipboard (a screenshot), as PNG file contents.
     PasteImage(Vec<u8>),
+    /// Copy or cut the command-line buffer instead of the drawing selection.
+    CommandLineCopy {
+        cut: bool,
+    },
+    /// Insert plain, single-line text into the command-line buffer.
+    CommandLinePaste(String),
 }
 
 /// The actions the Cut/Copy/Paste events of this frame ask for. Pasted DXF text that isn't our
@@ -65,6 +71,12 @@ pub fn shortcut_actions(app: &mut CadApp, ctx: &egui::Context, fired: Vec<egui::
     for (e, shift) in events {
         let paste_cmd = || if shift { "pasteblock" } else { "pasteclip" };
         match e {
+            egui::Event::Copy if !shift && !app.cmd.buffer.is_empty() => {
+                out.push(ShortcutAction::CommandLineCopy { cut: false });
+            }
+            egui::Event::Cut if !shift && !app.cmd.buffer.is_empty() => {
+                out.push(ShortcutAction::CommandLineCopy { cut: true });
+            }
             egui::Event::Copy => out.push(ShortcutAction::Command(if shift { "copybase" } else { "copyclip" })),
             egui::Event::Cut => out.push(ShortcutAction::Command("cutclip")),
             egui::Event::Paste(text) => {
@@ -106,6 +118,12 @@ pub fn shortcut_actions(app: &mut CadApp, ctx: &egui::Context, fired: Vec<egui::
                     && let Some(png) = system_picture().and_then(|i| png_of(&i))
                 {
                     out.push(ShortcutAction::PasteImage(png));
+                    continue;
+                }
+                // Plain single-line text belongs to the command-line editor. DXF, tables,
+                // pictures and an explicitly held paste keep their existing behavior.
+                if !shift && held.is_none() && !app.paste.holding() && !app.paste.running && crate::cmdline::CmdLine::can_paste_clipboard(&text) {
+                    out.push(ShortcutAction::CommandLinePaste(text));
                     continue;
                 }
                 // A paste asked for from a menu or the command line is the command that was held.

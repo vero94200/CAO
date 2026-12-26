@@ -763,6 +763,11 @@ pub fn tree(app: &CadApp) -> Vec<(String, Vec<Entry>)> {
     let user = &app.ui.shortcuts;
     let mut add = |path: &[&str], label: &str, id: &str, shortcut: Option<&str>, enabled: bool| {
         let Some((top, rest)) = path.split_first() else { return };
+        if !out.iter().any(|(menu, _)| menu == top) {
+            // Custom menus stay outside the AutoCAD reference catalog; keep Help last.
+            let at = out.iter().position(|(menu, _)| menu == "Help").unwrap_or(out.len());
+            out.insert(at, (top.to_string(), Vec::new()));
+        }
         let Some((_, entries)) = out.iter_mut().find(|(m, _)| m == top) else { return };
         let mut cur = entries;
         let n = rest.len();
@@ -1275,6 +1280,8 @@ pub fn shortcuts(app: &mut CadApp, ctx: &egui::Context) {
         Command { id: String, from_clipboard: bool },
         PasteTable(String),
         PasteImage(Vec<u8>),
+        CommandLineCopy { cut: bool },
+        CommandLinePaste(String),
     }
 
     let mut queue: Vec<QueuedShortcut> = Vec::new();
@@ -1294,6 +1301,19 @@ pub fn shortcuts(app: &mut CadApp, ctx: &egui::Context) {
                 queue.push(QueuedShortcut::PasteTable(tsv));
             }
             crate::clipboard::ShortcutAction::PasteImage(png) => queue.push(QueuedShortcut::PasteImage(png)),
+            crate::clipboard::ShortcutAction::CommandLineCopy { cut } => {
+                let id = if cut { "cutclip" } else { "copyclip" };
+                if !seen_cmds.contains(&id.to_string()) {
+                    seen_cmds.push(id.to_string());
+                }
+                queue.push(QueuedShortcut::CommandLineCopy { cut });
+            }
+            crate::clipboard::ShortcutAction::CommandLinePaste(text) => {
+                if !seen_cmds.contains(&"pasteclip".to_string()) {
+                    seen_cmds.push("pasteclip".to_string());
+                }
+                queue.push(QueuedShortcut::CommandLinePaste(text));
+            }
         }
     }
     ctx.input_mut(|i| {
@@ -1306,6 +1326,14 @@ pub fn shortcuts(app: &mut CadApp, ctx: &egui::Context) {
     });
     for item in queue {
         let (id, from_clipboard) = match item {
+            QueuedShortcut::CommandLineCopy { cut } => {
+                app.cmd.copy_clipboard(ctx, cut);
+                continue;
+            }
+            QueuedShortcut::CommandLinePaste(text) => {
+                crate::cmdline::paste_clipboard(app, &text);
+                continue;
+            }
             QueuedShortcut::PasteTable(tsv) => {
                 app.cmd.buffer.clear();
                 if let Err(e) = app.session.start_paste_table(&tsv, None) {
@@ -1501,11 +1529,22 @@ mod reference_order_tests {
     fn menus_follow_the_reference_tree() {
         let app = CadApp::new(Session::new(), Services::default());
         let mut failures = Vec::new();
-        for (menu, entries) in tree(&app) {
+        let tree = tree(&app);
+        for menu in super::MENUS.iter().copied() {
+            let (_, entries) = tree.iter().find(|(name, _)| name.as_str() == menu).unwrap_or_else(|| panic!("{menu} is missing from the menu tree"));
             let r = reference().iter().find(|r| r.label == menu).unwrap_or_else(|| panic!("{menu} is not in the reference tree"));
-            check(&menu, &entries, &r.children, &mut failures);
+            check(menu, entries, &r.children, &mut failures);
         }
         assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn terrain_menu_is_in_the_menu_tree() {
+        let app = CadApp::new(Session::new(), Services::default());
+        let tree = tree(&app);
+        let (_, entries) = tree.iter().find(|(name, _)| name == "Terrassement").unwrap_or_else(|| panic!("Terrassement menu is missing"));
+        assert!(entries.iter().any(|entry| matches!(entry, Entry::Sub { label, .. } if label == "MNT")));
+        assert!(entries.iter().any(|entry| matches!(entry, Entry::Sub { label, .. } if label == "Point Cloud")));
     }
 
     #[test]

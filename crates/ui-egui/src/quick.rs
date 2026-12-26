@@ -229,6 +229,7 @@ pub fn qselect_dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) {
 struct QpState {
     sel: Vec<Handle>,
     at: Option<Pos2>,
+    vertex: usize,
 }
 
 /// Quick Properties numeric row: an expression or distance field labelled by `label`; commits only a finite value under `key` into `set`.
@@ -240,6 +241,27 @@ fn num_row(ui: &mut egui::Ui, label: &str, id: egui::Id, v: f64, set: &mut Optio
     {
         *set = Some((key.to_string(), json!(f)));
     }
+    ui.end_row();
+}
+
+/// Quick Properties vertex selector: choose the vertex whose coordinates are edited below.
+fn vertex_row(ui: &mut egui::Ui, id: egui::Id, count: usize, idx: &mut usize) {
+    if count == 0 {
+        return;
+    }
+    *idx = (*idx).min(count - 1);
+    ui.label(RichText::new(crate::tl!("Current vertex")).color(Tokens::get().text_dim));
+    ui.horizontal(|ui| {
+        ui.push_id(id, |ui| {
+            if ui.small_button("<").on_hover_text(crate::tl!("Previous vertex")).clicked() {
+                *idx = (*idx).saturating_sub(1);
+            }
+            ui.label(format!("{} / {}", *idx + 1, count));
+            if ui.small_button(">").on_hover_text(crate::tl!("Next vertex")).clicked() && *idx + 1 < count {
+                *idx += 1;
+            }
+        });
+    });
     ui.end_row();
 }
 
@@ -272,9 +294,11 @@ pub fn quick_properties(app: &mut CadApp, ctx: &egui::Context) {
         // Keep it on the canvas.
         let p = Pos2::new(p.x.min(r.right() - 270.0).max(r.left()), p.y.min(r.bottom() - 200.0).max(r.top()));
         st.sel = sel.clone();
+        st.vertex = 0;
         st.at = Some(p);
     }
     let Some(at) = st.at else { return };
+    let mut vertex = st.vertex;
     let Ok(d) = app.session.doc() else { return };
     let ents: Vec<_> = sel.iter().filter_map(|h| d.entity(*h)).collect();
     let Some(first) = ents.first() else { return };
@@ -343,6 +367,28 @@ pub fn quick_properties(app: &mut CadApp, ctx: &egui::Context) {
                 ui.end_row();
                 let id = |k: &str| egui::Id::unique(("qp", &drawing, k, &ids));
                 match &kind {
+                    Some(EntityKind::Point(p)) => {
+                        num_row(ui, "Position X", id("px"), p.p.x, &mut set, "positionX");
+                        num_row(ui, "Position Y", id("py"), p.p.y, &mut set, "positionY");
+                        num_row(ui, "Position Z", id("pz"), p.p.z, &mut set, "positionZ");
+                    }
+                    Some(EntityKind::Polyline3d(p)) => {
+                        if !p.points.is_empty() {
+                            vertex_row(ui, id("vertex"), p.points.len(), &mut vertex);
+                            let v = p.points[vertex];
+                            num_row(ui, "Vertex X", id("vx"), v.x, &mut set, "vertexX");
+                            num_row(ui, "Vertex Y", id("vy"), v.y, &mut set, "vertexY");
+                            num_row(ui, "Vertex Z", id("vz"), v.z, &mut set, "vertexZ");
+                        }
+                    }
+                    Some(EntityKind::Face3d(f)) => {
+                        let count = if f.corners[2] == f.corners[3] { 3 } else { 4 };
+                        vertex_row(ui, id("vertex"), count, &mut vertex);
+                        let v = f.corners[vertex];
+                        num_row(ui, "Vertex X", id("vx"), v.x, &mut set, "vertexX");
+                        num_row(ui, "Vertex Y", id("vy"), v.y, &mut set, "vertexY");
+                        num_row(ui, "Vertex Z", id("vz"), v.z, &mut set, "vertexZ");
+                    }
                     Some(EntityKind::Line(l)) => {
                         let dl = l.b.xy() - l.a.xy();
                         num_row(ui, "Length", id("len"), dl.len(), &mut set, "length");
@@ -415,15 +461,21 @@ pub fn quick_properties(app: &mut CadApp, ctx: &egui::Context) {
                 });
             });
         });
+    st.vertex = vertex;
     ctx.data_mut(|dd| dd.insert_temp(sid, st));
     if let Some((k, mut v)) = set {
+        let is_vertex = k.starts_with("vertex");
         // A rotation is typed as shown; properties.set takes it from +X counterclockwise.
         if k == "rotation"
             && let Some(f) = v.as_f64()
         {
             v = json!(angles.unshown(f.to_radians()).to_degrees());
         }
-        let _ = app.run("properties.set", json!({ "handles": ids, k: v }));
+        let mut params = json!({ "handles": ids, k: v });
+        if is_vertex {
+            params["vertexIndex"] = json!(vertex);
+        }
+        let _ = app.run("properties.set", params);
     }
     if close {
         let _ = app.run("qpmode", json!({ "on": false }));

@@ -730,7 +730,7 @@ fn face3d(f: &mut Face3d, c: &Call<'_>, used: &mut Used<'_>) {
         used.insert("hiddenEdges");
     }
     let was_tri = f.corners[2] == f.corners[3];
-    if let Some(idx) = vertex_index(c.p, 4) {
+    if let Some(idx) = vertex_index(c.p, if was_tri { 3 } else { 4 }) {
         let mut touched_vertex = false;
         if let Some(v) = c.p.get("vertex") {
             if let Some(arr) = v.as_array()

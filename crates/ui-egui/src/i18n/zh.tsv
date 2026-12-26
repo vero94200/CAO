@@ -1553,3 +1553,34 @@ menu	View	视图
 
 # ArtCraft feature naming
 	Additional Tools	其他工具
+	Clip terrain surface to a convex or concave polygon boundary	按凸或凹多边形边界裁剪地形曲面
+	Compute cut and fill volumes against a datum	按基准高程计算挖方和填方体积
+	Compute terrain surface statistics	计算地形曲面统计信息
+	Contour lines	等高线
+	Create from points / polylines	从点 / 多段线创建
+	Create terrain by picking new points	通过拾取新点创建地形
+	Create terrain from points and/or polylines	从点和/或多段线创建地形
+	Cross-section / Profile	横断面 / 纵断面
+	Cut/Fill volume	挖方/填方体积
+	Export (CSV/XYZ)	导出 (CSV/XYZ)
+	Export (OBJ/CSV)	导出 (OBJ/CSV)
+	Export point cloud (CSV/XYZ)	导出点云 (CSV/XYZ)
+	Export terrain surface (OBJ/CSV)	导出地形曲面 (OBJ/CSV)
+	Filter / Decimate	筛选 / 抽稀
+	Filter or decimate point cloud	筛选或抽稀点云
+	Generate terrain contour lines	生成地形等高线
+	Import (XYZ/CSV/PTS/LAS/LAZ)	导入 (XYZ/CSV/PTS/LAS/LAZ)
+	Import point cloud (XYZ/CSV/PTS/LAS/LAZ)	导入点云 (XYZ/CSV/PTS/LAS/LAZ)
+	Import points (CSV/TXT/LAS/LAZ)	导入点 (CSV/TXT/LAS/LAZ)
+	Import survey points or LAS/LAZ and create terrain surface	导入测量点或 LAS/LAZ 并创建地形曲面
+	MNT	数字地面模型 (MNT)
+	Pick points and elevations	拾取点和标高
+	Point Cloud	点云
+	Point cloud statistics	点云统计信息
+	Query elevation	查询标高
+	Query elevation and slope on terrain surface	查询地形曲面上的标高和坡度
+	Sample terrain profile along a 2D polyline	沿二维多段线采样地形纵断面
+	Set boundary	设置边界
+	Statistics	统计信息
+	Surface statistics	曲面统计信息
+	Terrassement	土方工程

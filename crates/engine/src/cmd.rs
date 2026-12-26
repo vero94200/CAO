@@ -41,7 +41,7 @@ mod overkill;
 mod pline_opts;
 pub mod plotstyle_folder;
 pub mod plotters;
-mod pointcloud;
+pub mod pointcloud;
 mod props;
 pub use blocks::library::{clear_library_cache, list_library, read_library_file};
 pub use dimstyle_cli::usable_dim_style_name;
@@ -198,7 +198,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(edit::specs());
         v.extend(qselect::specs());
         v.extend(selecttools::specs());
-	v.extend(terrain::specs());
+        v.extend(terrain::specs());
         v.extend(pointcloud::specs());
         v.extend(view::specs());
         v.extend(ucs::specs());

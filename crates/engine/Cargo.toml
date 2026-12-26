@@ -39,3 +39,4 @@ chrono = { workspace = true, features = ["clock"] }
 [dev-dependencies]
 # Real DXF files for the external reference tests (io is a lower layer).
 cadcraft-io = { workspace = true }
+las = { workspace = true }
