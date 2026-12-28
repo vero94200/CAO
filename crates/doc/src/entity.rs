@@ -674,7 +674,10 @@ impl EntityKind {
                 vec![b.center()]
             }
             EntityKind::Solid(s) | EntityKind::Trace(s) => s.corners.iter().map(|c| c.xy()).collect(),
-            EntityKind::Face3d(f) => f.corners.iter().map(|c| c.xy()).collect(),
+            EntityKind::Face3d(f) => {
+                let count = if f.corners[2] == f.corners[3] { 3 } else { 4 };
+                f.corners.iter().take(count).map(|c| c.xy()).collect()
+            }
             EntityKind::PolyfaceMesh(m) => m.vertices.iter().map(|v| v.xy()).collect(),
             EntityKind::Region(r) => vec![r.bounds().center()],
             EntityKind::Viewport(v) => {

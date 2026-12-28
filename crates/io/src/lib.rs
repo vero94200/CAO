@@ -20,6 +20,8 @@ mod dxf_xref;
 pub mod pdf;
 pub mod pdf_read;
 pub mod plotter;
+/// ASPRS LAS and LAZ point-cloud coordinates.
+pub mod pointcloud;
 /// System printers as plot devices, through craft-print.
 pub mod printers;
 /// Raster image files (PNG, JPEG, BMP, TIFF) decoded to pixels.
