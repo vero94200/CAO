@@ -355,6 +355,10 @@ pub(crate) fn paste_clipboard(app: &mut CadApp, text: &str) {
     app.cmd.note_typing();
 }
 
+pub(crate) fn accepts_clipboard(app: &CadApp) -> bool {
+    app.session.prompting() || app.cmd.typed_since_selection || !app.cmd.buffer.is_empty() || !app.cmd.preedit.is_empty()
+}
+
 /// Keep the options menu only while its prompt is on screen with Dynamic Input and DYNPROMPT on.
 fn options_still_fit(app: &mut CadApp) {
     let st = &app.session.settings;
