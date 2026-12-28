@@ -285,6 +285,7 @@ pub fn quick_properties(app: &mut CadApp, ctx: &egui::Context) {
         if !st.sel.is_empty() {
             ctx.data_mut(|d| d.insert_temp(sid, QpState::default()));
         }
+        crate::canvas::update_property_vertex(app, true, None);
         return;
     }
     if st.sel != sel || st.at.is_none() {
@@ -461,6 +462,24 @@ pub fn quick_properties(app: &mut CadApp, ctx: &egui::Context) {
                 });
             });
         });
+    let focus = match &kind {
+        Some(EntityKind::Polyline3d(p)) if !p.points.is_empty() => {
+            let index = vertex.min(p.points.len() - 1);
+            Some((index, p.points[index].xy()))
+        }
+        Some(EntityKind::Face3d(f)) => {
+            let count = if f.corners[2] == f.corners[3] { 3 } else { 4 };
+            let index = vertex.min(count - 1);
+            Some((index, f.corners[index].xy()))
+        }
+        _ => None,
+    }
+    .map(|(index, point)| crate::canvas::PropertyVertex {
+        drawing: drawing.as_ref().map(|drawing| drawing.0).unwrap_or(0),
+        handle: first.handle,
+        index,
+        point,
+    });
     st.vertex = vertex;
     ctx.data_mut(|dd| dd.insert_temp(sid, st));
     if let Some((k, mut v)) = set {
@@ -480,6 +499,7 @@ pub fn quick_properties(app: &mut CadApp, ctx: &egui::Context) {
     if close {
         let _ = app.run("qpmode", json!({ "on": false }));
     }
+    crate::canvas::update_property_vertex(app, true, focus);
 }
 
 #[cfg(test)]
